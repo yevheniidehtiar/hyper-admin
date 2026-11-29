@@ -14,7 +14,7 @@ import importlib
 import inspect
 import logging
 import types
-from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, Literal, Union, get_args, get_origin, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 from sqlalchemy import Column, ColumnDefault, Integer, String
@@ -180,6 +180,22 @@ def _column_for(prop: ColumnProperty[Any]) -> tuple[Column[Any], bool] | None:
     return columns[0], shared
 
 
+def _bare_enum_annotation(column: Column[Any], annotation: Any) -> Any:
+    """Type a string ``Enum`` column that has no Python class as a ``Literal`` of its members.
+
+    ``mysql.ENUM("a", "b")`` and ``Enum("a", "b")`` annotate as ``str``, so the form would
+    take any text and leave the database to refuse it. ``Literal`` validates the value and
+    makes the form render a select.
+    """
+    sa_type = column.type
+    if not isinstance(sa_type, SAEnum) or sa_type.enum_class is not None or not sa_type.enums:
+        return annotation
+    if annotation not in (str, str | None):
+        return annotation
+    literal: Any = Literal[tuple(sa_type.enums)]  # type: ignore[valid-type]
+    return literal | None if _is_optional(annotation) else literal
+
+
 def build_sqlalchemy_schema(model: type) -> type[BaseModel]:
     """Generate a Pydantic class describing ``model``'s mapped columns."""
     mapper: Mapper[Any] = sa_inspect(model)
@@ -201,6 +217,7 @@ def build_sqlalchemy_schema(model: type) -> type[BaseModel]:
         if hide_discriminator and column is discriminator:
             continue
         annotation = _resolve_annotation(model, prop.key, column, hints)
+        annotation = _bare_enum_annotation(column, annotation)
         kwargs = _default_kwargs(column, shared_pk=shared_pk)
         if (column.nullable or kwargs.get("default", 0) is None) and not _is_optional(annotation):
             annotation = annotation | None
