@@ -18,6 +18,7 @@ from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 from sqlalchemy import Column, ColumnDefault, Integer, String
+from sqlalchemy.dialects import mysql
 from sqlalchemy.inspection import inspect as sa_inspect
 from sqlalchemy.orm import ColumnProperty, Mapped, Mapper
 from sqlalchemy.sql.sqltypes import JSON
@@ -205,7 +206,7 @@ def build_sqlalchemy_schema(model: type) -> type[BaseModel]:
             annotation = annotation | None
         if (
             isinstance(column.type, String)
-            and not isinstance(column.type, SAEnum)
+            and not isinstance(column.type, (SAEnum, mysql.SET))  # their length is a member's
             and column.type.length
             and annotation in (str, str | None)
         ):

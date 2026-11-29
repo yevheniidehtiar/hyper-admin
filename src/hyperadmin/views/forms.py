@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import types
 import uuid
 from dataclasses import dataclass
@@ -55,6 +56,12 @@ _INVALID_PK_MESSAGE = gettext_lazy("Invalid primary key.")
 # Field error for a datetime input that is not a valid ISO-8601 date/time.
 _INVALID_DATETIME_MESSAGE = gettext_lazy("Enter a valid date/time")
 
+# Field error for a JSON textarea whose text is not valid JSON.
+_INVALID_JSON_MESSAGE = gettext_lazy("Enter valid JSON")
+
+# Field error for a binary field whose text is not hexadecimal.
+_INVALID_HEX_MESSAGE = gettext_lazy("Enter hexadecimal digits")
+
 # Plain-language replacements for pydantic's wording on the errors users hit most.
 # Keyed by the pydantic error ``type``; anything else keeps ``translate_error_lazy``.
 _FRIENDLY_MESSAGES: dict[str, Any] = {
@@ -107,6 +114,15 @@ def _unwrap_optional(annotation: Any) -> Any:
     if (origin is Union or origin is types.UnionType) and type(None) in args:
         return next(arg for arg in args if arg is not type(None))
     return annotation
+
+
+def _is_json_annotation(annotation: Any) -> bool:
+    """Whether ``annotation`` holds JSON: ``dict``, ``list`` (parametrised or not) or a union
+    with one of them, such as the ``dict | list | Any`` built for a ``JSON`` column."""
+    origin = get_origin(annotation)
+    if origin is Union or origin is types.UnionType:
+        return any(_is_json_annotation(arg) for arg in get_args(annotation))
+    return (origin or annotation) in (dict, list)
 
 
 def _is_datetime_annotation(annotation: Any) -> bool:
@@ -200,6 +216,67 @@ class FloatInput(HtmxWidget):
 class Textarea(HtmxWidget):
     def __init__(self):
         super().__init__(template_path="widgets/textarea.html")
+
+
+class EncodedTextarea(Textarea):
+    """A textarea for a value whose text form is not ``str(value)``.
+
+    ``dump`` turns the stored value into the text shown, ``parse`` turns the submitted text
+    back into the value (raising ``ValueError`` when it cannot). Without them a ``dict`` or
+    ``bytes`` column is shown as a Python repr, and the repr is what an edit writes back.
+    """
+
+    error_message: ClassVar[Any] = _INVALID_JSON_MESSAGE
+    error_type: ClassVar[str] = "json_invalid"
+
+    def __init__(self) -> None:
+        HtmxWidget.__init__(self, template_path="widgets/encoded_textarea.html")
+
+    @staticmethod
+    def encode(value: Any) -> str:
+        """The text form of a stored (non-``None``, non-``str``) value."""
+        raise NotImplementedError
+
+    @staticmethod
+    def parse(raw: str) -> Any:
+        """The value for submitted text; ``ValueError`` when the text is not valid."""
+        raise NotImplementedError
+
+    @classmethod
+    def dump(cls, value: Any) -> str:
+        """The text shown in the textarea: re-submitted text as typed, else the encoded value."""
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value
+        return cls.encode(value)
+
+
+class JsonTextarea(EncodedTextarea):
+    """A textarea for ``dict`` / ``list`` fields: indented JSON in, ``json.loads`` out."""
+
+    @staticmethod
+    def encode(value: Any) -> str:
+        return json.dumps(value, indent=2, ensure_ascii=False, default=str)
+
+    @staticmethod
+    def parse(raw: str) -> Any:
+        return json.loads(raw)
+
+
+class HexTextarea(EncodedTextarea):
+    """A textarea for ``bytes`` fields: the bytes as hex digits, parsed back with ``fromhex``."""
+
+    error_message: ClassVar[Any] = _INVALID_HEX_MESSAGE
+    error_type: ClassVar[str] = "bytes_invalid"
+
+    @staticmethod
+    def encode(value: Any) -> str:
+        return bytes(value).hex()
+
+    @staticmethod
+    def parse(raw: str) -> Any:
+        return bytes.fromhex(raw)
 
 
 class CheckboxInput(HtmxWidget):
@@ -461,6 +538,9 @@ class FormField:
     widget: HtmxWidget
     value: Any | None = None
     errors: ErrorList | None = None
+    #: A checkbox whose stored value is ``NULL``: it cannot show "unset", so the form
+    #: posts a marker and an unchecked box keeps the ``NULL`` instead of writing ``False``.
+    keeps_null: bool = False
 
     @property
     def label(self) -> str:
@@ -656,6 +736,10 @@ class PydanticForm:
             return DateInput()
         if isinstance(ann, type) and issubclass(ann, Enum):
             return SelectInput()
+        if _is_json_annotation(ann):
+            return JsonTextarea()
+        if ann is bytes:
+            return HexTextarea()
         return TextInput()
 
     @staticmethod
@@ -707,7 +791,15 @@ class PydanticForm:
             if str(default_val) == "PydanticUndefined":
                 default_val = None
             value = self.initial.get(name, default_val if default_val is not None else None)
-            field_map[name] = FormField(name=name, model_field=field, widget=widget, value=value)
+            if isinstance(value, (set, frozenset)):
+                # A MySQL SET column loads as a Python set; its text form is comma separated.
+                value = ",".join(sorted(value))
+            keeps_null = (
+                isinstance(widget, CheckboxInput) and name in self.initial and value is None
+            )
+            field_map[name] = FormField(
+                name=name, model_field=field, widget=widget, value=value, keeps_null=keeps_null
+            )
         return field_map
 
     @property
@@ -814,6 +906,24 @@ class PydanticForm:
                 errors[f.name] = [_INVALID_DATETIME_MESSAGE]
         return errors
 
+    def _clean_encoded(self, cleaned_data: dict[str, Any]) -> dict[str, tuple[ErrorList, str]]:
+        """Parse the text of each encoded textarea in place; return the fields that failed.
+
+        Each failure maps to its error list and its error type.
+        """
+        errors: dict[str, tuple[ErrorList, str]] = {}
+        for f in self.fields:
+            raw = cleaned_data.get(f.name)
+            if not isinstance(f.widget, EncodedTextarea) or not isinstance(raw, str):
+                continue
+            if not raw.strip():
+                continue
+            try:
+                cleaned_data[f.name] = f.widget.parse(raw)
+            except ValueError:
+                errors[f.name] = ([f.widget.error_message], f.widget.error_type)
+        return errors
+
     def validate(self, data: dict[str, Any]) -> tuple[BaseModel | None, dict[str, ErrorList]]:
         """Validate submitted ``data`` against the model.
 
@@ -826,6 +936,7 @@ class PydanticForm:
             if not f.required and cleaned_data.get(f.name) == "" and _accepts_none(f.model_field):
                 cleaned_data[f.name] = None
         datetime_errors = self._clean_datetimes(cleaned_data)
+        encoded_errors = self._clean_encoded(cleaned_data)
 
         instance: BaseModel | None = None
         errs: dict[str, ErrorList] = {}
@@ -838,10 +949,13 @@ class PydanticForm:
                 key = str(loc)
                 errs.setdefault(key, []).append(friendly_error(error))
                 error_types.setdefault(key, []).append(error["type"])
-        # A datetime the form could not parse replaces pydantic's message for it.
+        # A datetime, JSON or hex text the form could not parse replaces pydantic's message.
         errs.update(datetime_errors)
         for name in datetime_errors:
             error_types[name] = ["datetime_parsing"]
+        for name, (messages, error_type) in encoded_errors.items():
+            errs[name] = messages
+            error_types[name] = [error_type]
         self.error_types = error_types
         self.errors = errs
         if not errs:

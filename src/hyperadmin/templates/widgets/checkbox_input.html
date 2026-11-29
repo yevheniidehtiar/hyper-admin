@@ -6,6 +6,7 @@
                class="ha-checkbox"
                {%- if field.value -%}checked{%- endif -%}
         />
+        {%- if field.keeps_null -%}<input type="hidden" name="{{- field.name -}}__null" value="1" />{%- endif -%}
         <span class="ha-checkbox-text">
             {{- field.label -}}{%- if field.required -%}<span class="ha-required">*</span>{%- endif -%}
         </span>
