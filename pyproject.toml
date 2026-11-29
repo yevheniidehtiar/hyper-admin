@@ -119,6 +119,13 @@ oauth = [
   "httpx-oauth>=0.15,<1.0",
   "cryptography>=44.0.1",  # Fernet: OAuth tokens encrypted at rest
 ]
+mysql = [
+  # MySQL / MariaDB: aiomysql is the async driver for the app (`mysql+aiomysql://`), pymysql the
+  # sync one `hyperadmin seed` maps it to. Exercised by examples/mysql/ and tests/mysql/.
+  "aiomysql>=0.2.0",
+  "pymysql>=1.1.1,<1.2",  # 1.2 poisons escape_bytes_prefixed, which aiomysql 0.3.2 imports: every bytes parameter raises
+  "cryptography>=44.0.1",  # caching_sha2_password (MySQL 8 default) needs it in pymysql
+]
 loadtest = [
   "locust>=2.46.0",
   "flask>=3.1.3",  # locust floor pulls flask 2.2.5 (PYSEC-2026-2151) under lowest-direct
