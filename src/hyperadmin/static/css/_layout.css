@@ -60,3 +60,14 @@
 .ha-detail-fields {
   margin-bottom: var(--ha-space-4);
 }
+
+/* A JSON value on a detail page: wraps instead of scrolling the page sideways. */
+.ha-json {
+  margin: 0;
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--ha-font-mono);
+  font-size: 0.875em;
+}
