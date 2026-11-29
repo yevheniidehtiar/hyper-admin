@@ -94,7 +94,8 @@ class FormDataMixin(FileViewMixin):
             elif is_multi:
                 data[field.name] = form_data.getlist(field.name)
             elif is_checkbox and field.name not in data:
-                data[field.name] = False
+                # An unchecked box is False, unless the stored value was NULL and untouched.
+                data[field.name] = None if form_data.get(f"{field.name}__null") else False
         return data
 
     def _pop_file_uploads(

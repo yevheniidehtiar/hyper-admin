@@ -95,6 +95,9 @@ class FakeFormData:
     def __contains__(self, key: str) -> bool:
         return any(k == key for k, _ in self._items)
 
+    def get(self, key: str, default: str | None = None) -> str | None:
+        return self[key] if key in self else default
+
     def keys(self):
         return list(dict(self._items).keys())
 
