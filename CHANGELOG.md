@@ -10,6 +10,12 @@ they bumped the minor version.
 
 ## [Unreleased]
 
+### Documentation
+
+- Added a [threat model](docs/security.md): what counts as a vulnerability in HyperAdmin, what it
+  trusts, what the host application is responsible for, and which reports are not vulnerabilities,
+  with the reason for each. `SECURITY.md` links to it.
+
 ## [1.0.0] - 2026-11-28
 
 First stable release. From 1.0.0 HyperAdmin follows semantic versioning as described in the
