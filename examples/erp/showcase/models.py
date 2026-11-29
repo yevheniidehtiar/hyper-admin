@@ -39,12 +39,26 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi_storages import FileSystemStorage
-from fastapi_storages.integrations.sqlalchemy import FileType, ImageType
-from sqlalchemy import JSON, Column
+from fastapi_storages.integrations.sqlalchemy import FileType as _FileType
+from fastapi_storages.integrations.sqlalchemy import ImageType as _ImageType
+from sqlalchemy import JSON, Column, String
 from sqlalchemy.orm import Mapped
 from sqlmodel import Field, Relationship, SQLModel
 
 from examples.erp.contacts.models import Contact
+
+
+class FileType(_FileType):
+    """``FileType`` with a bounded column: MySQL refuses a VARCHAR without a length."""
+
+    impl = String(255)
+
+
+class ImageType(_ImageType):
+    """``ImageType`` with a bounded column: MySQL refuses a VARCHAR without a length."""
+
+    impl = String(255)
+
 
 #: Passed as Admin(storage=...) in examples/erp/main.py; files are served per
 #: record at /admin/{model}/{item_id}/file/{field}.

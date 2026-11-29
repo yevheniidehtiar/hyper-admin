@@ -1,0 +1,65 @@
+# MySQL 8.4 (default) or MariaDB 11.4 (`--profile mariadb`) plus the example app.
+#
+#   docker compose -f examples/mysql/docker-compose.yml up --build
+#   docker compose -f examples/mysql/docker-compose.yml --profile mariadb up --build
+#
+# The databases publish 3306 (MySQL) and 3307 (MariaDB) so a local `uvicorn` or the probe
+# script can reach them; the app containers publish 8000 (MySQL) and 8001 (MariaDB).
+services:
+  mysql:
+    image: mysql:8.4
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    environment:
+      MYSQL_DATABASE: hyperadmin
+      MYSQL_USER: hyperadmin
+      MYSQL_PASSWORD: hyperadmin
+      MYSQL_ROOT_PASSWORD: hyperadmin
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uhyperadmin -phyperadmin --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  mariadb:
+    profiles: [mariadb]
+    image: mariadb:11.4
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_general_ci"]
+    environment:
+      MARIADB_DATABASE: hyperadmin
+      MARIADB_USER: hyperadmin
+      MARIADB_PASSWORD: hyperadmin
+      MARIADB_ROOT_PASSWORD: hyperadmin
+    ports:
+      - "3307:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  mysql_app:
+    build:
+      context: ../../
+      dockerfile: examples/mysql/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      MYSQL_URL: mysql+aiomysql://hyperadmin:hyperadmin@mysql:3306/hyperadmin?charset=utf8mb4
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mariadb_app:
+    profiles: [mariadb]
+    build:
+      context: ../../
+      dockerfile: examples/mysql/Dockerfile
+    ports:
+      - "8001:8000"
+    environment:
+      MYSQL_URL: mysql+aiomysql://hyperadmin:hyperadmin@mariadb:3306/hyperadmin?charset=utf8mb4
+    depends_on:
+      mariadb:
+        condition: service_healthy
