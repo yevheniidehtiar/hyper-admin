@@ -58,7 +58,8 @@ CI runs on SQLite (`aiosqlite`). PostgreSQL is covered by the load tests below, 
 that compile queries for the PostgreSQL dialect (for example
 [`tests/unit/adapters/test_search_like.py`][repo-search-like]), and by the runs on real
 applications in [Compatibility & Performance](compatibility.md#tested-on-real-open-source-apps).
-MySQL is not verified yet.
+MySQL 8.4 and MariaDB 11.4 are checked by hand with the
+[`mysql` example](examples.md#mysql-mysql-and-mariadb); CI has no MySQL service yet.
 
 ## Coverage of changed lines
 

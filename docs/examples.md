@@ -119,6 +119,37 @@ Open [http://localhost:8000/admin/](http://localhost:8000/admin/)
 
 ---
 
+## mysql — MySQL and MariaDB
+
+A plain SQLAlchemy app with one column of almost every MySQL type: the whole integer family
+(signed and unsigned), `DECIMAL`, `FLOAT`, `DOUBLE`, `BIT`, `ENUM`, `SET`, the `TEXT` and
+`BLOB` sizes, `BINARY`/`VARBINARY`, `JSON`, `DATE`, `TIME`, `DATETIME(6)`, `TIMESTAMP`, `YEAR`,
+`UUID`, a generated column and a `server_default`. It also has a UUID primary key, a natural
+string key, a many-to-many table, a self-referencing tree and a composite key.
+
+The Docker Compose file starts MySQL 8.4 and, with `--profile mariadb`, MariaDB 11.4, each
+with the app next to it. A probe script requests every page of every model and then posts each
+edit form back unchanged, to check that an edit leaves the row as it was.
+
+**Run it:**
+
+```bash
+docker compose -f examples/mysql/docker-compose.yml up --build                       # MySQL, port 8000
+docker compose -f examples/mysql/docker-compose.yml --profile mariadb up --build     # and MariaDB, port 8001
+```
+
+**Probe it:**
+
+```bash
+MYSQL_URL='mysql+aiomysql://hyperadmin:hyperadmin@127.0.0.1:3306/hyperadmin?charset=utf8mb4' \
+    uv run --extra mysql python -m examples.mysql.probe --strict
+```
+
+See [`examples/mysql/README.md`](https://github.com/yevheniidehtiar/hyper-admin/blob/develop/examples/mysql/README.md)
+for the column-by-column notes.
+
+---
+
 ## full-demo — Every feature together
 
 One app that exercises the features together, with framework-neutral models (`Supplier`,
