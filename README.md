@@ -244,7 +244,7 @@ Prefer to click around first? **[Try the live demo](https://hyper-admin-demo.onr
 
 ```bash
 just bootstrap   # set up the dev environment (uv sync --all-extras)
-just lint        # ruff + mypy + commitizen
+just lint        # all linters via pre-commit: ruff, mypy, commitizen (uv run poe lint)
 just test        # unit tests (just test-e2e for Playwright e2e)
 just run-erp     # run the example ERP admin locally
 just docs        # serve docs locally on :8080

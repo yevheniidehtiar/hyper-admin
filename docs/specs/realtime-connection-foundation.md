@@ -3,11 +3,13 @@
 | Field | Value |
 |---|---|
 | Author | Claude Code |
-| Status | Draft |
+| Status | Approved (shipped) |
 | Issue | Epic #330 (slice) |
 | Milestone | v0.6.0 — Real-Time Layer |
 | Created | 2026-05-05 |
 | Last updated | 2026-05-05 |
+
+> Note: shipped in 1.0; the body below is the design as approved.
 
 ---
 

@@ -3,12 +3,14 @@
 | Field | Value |
 |---|---|
 | Author | Claude Code |
-| Status | In Review |
+| Status | Approved (shipped) |
 | Issue | #332 (epic), #314–#321 (stories) |
 | Milestone | v0.6.0a — Optimistic Concurrency Control (split out of v0.6.0 in the 2026-09-28 re-cut) |
 | PR | #1037 |
 | Created | 2026-05-10 |
 | Last updated | 2026-11-07 |
+
+> Note: shipped in 1.0; the body below is the design as approved.
 
 ---
 
