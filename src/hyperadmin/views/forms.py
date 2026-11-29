@@ -8,7 +8,7 @@ from dataclasses import field as dc_field
 from datetime import date, datetime, tzinfo
 from datetime import timezone as dt_timezone
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Union, get_args, get_origin
 
 from markupsafe import Markup
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -671,6 +671,14 @@ class PydanticForm:
             for member in enum_cls
         ]
 
+    @staticmethod
+    def _literal_choices(annotation: Any, field: FieldInfo) -> list[ChoiceItem]:
+        """Options for a ``Literal[...]`` of strings; a blank first when ``None`` is accepted."""
+        choices = [ChoiceItem(value=m, label=m, selected=False) for m in get_args(annotation)]
+        if _accepts_none(field):
+            choices.insert(0, ChoiceItem(value="", label="", selected=False))
+        return choices
+
     def _pick_widget(self, name: str, field: FieldInfo) -> HtmxWidget:  # noqa: PLR0911, PLR0912
         if name in self.widgets:
             return self.widgets[name]
@@ -736,6 +744,8 @@ class PydanticForm:
             return DateInput()
         if isinstance(ann, type) and issubclass(ann, Enum):
             return SelectInput()
+        if get_origin(ann) is Literal and all(isinstance(a, str) for a in get_args(ann)):
+            return SelectWidget(choices=self._literal_choices(ann, field))
         if _is_json_annotation(ann):
             return JsonTextarea()
         if ann is bytes:
