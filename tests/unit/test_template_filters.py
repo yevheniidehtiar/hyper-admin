@@ -227,12 +227,18 @@ def test_ha_display_joins_a_list_of_enum_members() -> None:
     assert rendered == "Customer, Supplier"
 
 
-def test_ha_display_passes_through_non_enum_lists() -> None:
+def test_ha_display_shows_non_enum_lists_as_json() -> None:
     """
-    Scenario: other lists are left alone
+    Scenario: other lists are shown as JSON, not as a Python repr
       Given an empty list and a list of plain strings
       When  ha_display renders them
-      Then  each renders unchanged
+      Then  each renders as JSON in a <pre>
     """
-    assert _render("{{ value|ha_display }}", request=_request(), value=[]) == "[]"
-    assert _render("{{ value|ha_display }}", request=_request(), value=["a"]) == "['a']"
+    assert (
+        _render("{{ value|ha_display }}", request=_request(), value=[])
+        == '<pre class="ha-json">[]</pre>'
+    )
+    assert (
+        _render("{{ value|ha_display }}", request=_request(), value=["a"])
+        == '<pre class="ha-json">[\n  &#34;a&#34;\n]</pre>'
+    )
