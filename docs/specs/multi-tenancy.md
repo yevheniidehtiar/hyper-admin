@@ -3,11 +3,13 @@
 | Field | Value |
 |---|---|
 | Author | Claude Code |
-| Status | Draft |
+| Status | Dropped (not in 1.0; scope rows with ModelAdmin.get_queryset) |
 | Issue | #421 (epic) |
 | Milestone | v0.5.3 — Multi-Tenancy Filtering |
 | Created | 2026-05-10 |
 | Last updated | 2026-10-18 |
+
+> Note: dropped from 1.0. Scope rows per tenant with `ModelAdmin.get_queryset`; the body below is kept as a historical design.
 
 ---
 

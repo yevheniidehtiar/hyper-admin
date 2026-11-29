@@ -3,11 +3,13 @@
 | Field | Value |
 |---|---|
 | Author | Claude Code |
-| Status | In review (revision 2) |
+| Status | Approved (shipped) |
 | Issue | TBD |
 | Milestone | Pulled forward ahead of v0.8.0 — prerequisite for the `hyperadmin-reports` plugin |
 | Created | 2026-05-05 |
 | Last updated | 2026-11-07 |
+
+> Note: shipped in 1.0; the body below is the design as approved (revision 2).
 
 ---
 

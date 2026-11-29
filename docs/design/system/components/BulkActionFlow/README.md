@@ -27,16 +27,7 @@ Run one action over many rows: select rows in the list, fill a parameter form if
 
 **Test ids:** `bulk-checkbox` (row boxes), `bulk-bar`, `bulk-action-select`, `bulk-run-btn`, `bulk-warning`, `bulk-form`, `bulk-form-field-{name}`, `bulk-form-{name}-errors`, `bulk-confirm-btn`, `bulk-result`, `bulk-result-row`, `bulk-result-status-{id}`, `bulk-retry-form`, `bulk-retry-link`.
 
-**Classes the in-flight templates should switch to:**
-
-| Current class | Design system class |
-|---|---|
-| `ha-form-field` | `ha-field` |
-| `ha-field-errors` | `ha-errmsg` |
-| `ha-btn-primary` | `ha-btn--primary` |
-| `ha-btn-secondary` | plain `ha-btn` |
-
-Add `ha-pill` to `ha-bulk-status`, and wrap the result table in `.ha-table-wrap` with `.ha-table`.
+**Shipped classes:** `bulk_form.html` and `bulk_result.html` already use the design-system classes: `ha-field`, `ha-errmsg`, `ha-btn--primary`, plain `ha-btn`, and `ha-pill ha-bulk-status` for the status pills. The result table sits in `.ha-table-wrapper` with `.ha-table`, the shipped name for the design's `.ha-table-wrap`.
 
 **Don't:**
 - Run the action on Run when it has a form.

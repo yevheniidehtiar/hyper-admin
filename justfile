@@ -18,27 +18,20 @@ setup: bootstrap
 
 # ── Quality ───────────────────────────────────────────────────
 
-# Run linter and formatter
+# Run all linters (pre-commit hooks: ruff, mypy, commitizen)
 lint:
-    uv run ruff check . --fix
-    uv run ruff format .
+    uv run poe lint
 
 # Alias for lint
 fmt: lint
 
-# Run type checkers (mypy + pyright)
+# Run the type checker (basedpyright)
 type-check:
-    uv run mypy src
-    uv run pyright src
+    uv run poe typecheck
 
-# Run security audits
+# Run security checks (license + vulnerability audit)
 audit:
-    uv run pip-audit
-    uv run safety check
-
-# Check code complexity
-complexity:
-    uv run radon cc src -n C
+    uv run poe security-check
 
 # Run full quality suite
 qa: lint type-check audit test-cov
@@ -48,9 +41,9 @@ qa: lint type-check audit test-cov
 test:
     uv run poe test:unit
 
-# Run tests with coverage (fail under 80%)
+# Unit tests + 100% coverage of lines changed vs origin/develop
 test-cov:
-    uv run pytest --tb=short --cov=src/hyperadmin --cov-report=term-missing --cov-fail-under=80
+    uv run poe test:cov-diff
 
 # Run e2e tests
 test-e2e:
@@ -61,9 +54,6 @@ test-e2e:
 # Build distribution packages (wheel + sdist)
 build:
     uv build
-
-# ── Docker ────────────────────────────────────────────────────
-
 
 # ── Docs ──────────────────────────────────────────────────────
 

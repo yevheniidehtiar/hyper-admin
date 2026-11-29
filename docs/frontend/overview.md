@@ -84,27 +84,46 @@ CSS is organized as modular partials imported from a single entry file using `@i
 ```
 src/hyperadmin/static/css/
   hyperadmin.css          → entry file (@layer declaration + @import only)
-  _tokens.css             → :root design tokens (colors, spacing, typography, shadows)
+  _fonts.css              → self-hosted Inter and JetBrains Mono (@font-face)
+  _tokens.css             → :root design tokens (classic preset: colours, spacing, typography, shadows)
   _dark-mode.css          → dark mode token overrides (three-way: class/data-attr/OS)
+  _theme-terminal.css     → terminal preset: re-points the tokens (default preset)
+  _theme-terminal-type.css → terminal preset: monospace type, shape and status markers
   _reset.css              → base reset (box-sizing, body defaults)
   _layout.css             → page, container, layout, content, toolbar
   _navbar.css             → navbar + dropdown
+  _palette.css            → command palette + navbar search trigger
   _sidebar.css            → sidebar navigation
   _page-header.css        → page/section titles
   _card.css               → card component
   _table.css              → data table + sort + row actions
+  _sticky.css             → sticky table header and first columns
   _pagination.css         → pagination controls
   _search.css             → search input
-  _forms.css              → form fields (input, select, textarea, checkbox, errors)
+  _forms.css              → form fields (input, select, textarea, checkbox, errors, combobox, dialog)
+  _autocomplete.css       → inline-create popup slot (linked from the base template, not imported)
   _buttons.css            → buttons + variants + form actions bar
   _alerts.css             → alerts + toasts
+  _banner.css             → full-width banner under the navbar
   _login.css              → login page
   _filter.css             → filter bar
-  _fieldsets.css           → fieldset groups + form grid layouts
+  _fieldsets.css          → fieldset groups + form grid layouts
+  _inlines.css            → inline formsets
+  _inline-cell.css        → inline cell editing
   _theme-toggle.css       → theme toggle button + icon visibility
+  _realtime.css           → real-time connection status dot
+  _popup.css              → shared popup layer (details/summary)
+  _menu.css               → menu built on the popup layer
+  _popover.css            → tooltip and popover
+  _progress.css           → progress bars
+  _seg.css                → segmented control
+  _pill.css               → status pills, counts and chips
+  _panels.css             → detail-page tabs and panel states
+  _permissions.css        → permission matrix and object-rule popover
   _utilities.css          → links, icons, rotation transforms, HTMX indicator
   _accessibility.css      → skip-link, focus, touch targets, reduced motion, high contrast
   _responsive.css         → mobile/tablet media queries
+  _rtl.css                → right-to-left overrides
 ```
 
 ### CSS Naming Convention
@@ -122,27 +141,34 @@ Tokens are CSS custom properties on `:root`. Override them to theme HyperAdmin w
 
 ```css
 :root {
-  /* Colours */
-  --ha-color-primary:       #2563eb;
-  --ha-color-primary-hover: #1d4ed8;
-  --ha-color-primary-light: #dbeafe;
-  --ha-color-danger:        #dc2626;
-  --ha-color-success:       #16a34a;
-  --ha-color-warning:       #ca8a04;
-  --ha-color-text:          #374151;
-  --ha-color-text-muted:    #6b7280;
-  --ha-color-text-strong:   #111827;
-  --ha-color-bg:            #f3f4f6;
-  --ha-color-surface:       #ffffff;
-  --ha-color-border:        #d1d5db;
+  /* Colours (semantic) */
+  --ha-color-primary:       #0f766e;
+  --ha-color-primary-hover: #115e59;
+  --ha-color-primary-light: #f0fdfa;
+  --ha-color-danger:        #d92d20;
+  --ha-color-success:       #12b76a;
+  --ha-color-warning:       #f79009;
+  --ha-color-text-strong:   #121926;
+  --ha-color-text:          #4b5565;
+  --ha-color-text-muted:    #5d6a7e;
 
-  /* Typography */
-  --ha-font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  /* Surfaces and lines (the --ha-color-bg, -surface and -border aliases point at these) */
+  --ha-surface-base:        #f7f9fb;   /* --ha-color-bg */
+  --ha-surface-raised:      #ffffff;   /* --ha-color-surface */
+  --ha-color-border-strong: #7d8799;   /* --ha-color-border */
+  --ha-color-border-light:  #d9dfe7;
+
+  /* Typography (Inter and JetBrains Mono are self-hosted) */
+  --ha-font-family: Inter, "Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Devanagari",
+                    "Noto Sans Thai", "Noto Sans SC", "Noto Sans JP", "Noto Sans KR",
+                    system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ha-font-mono:   "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --ha-font-size-sm:   0.875rem;
   --ha-font-size-base: 1rem;
   --ha-font-size-lg:   1.125rem;
 
   /* Shape */
+  --ha-radius-sm: 0.25rem;
   --ha-radius:    0.375rem;
   --ha-radius-lg: 0.5rem;
 
@@ -150,9 +176,16 @@ Tokens are CSS custom properties on `:root`. Override them to theme HyperAdmin w
   --ha-sidebar-width: 16rem;
 
   /* Motion */
-  --ha-transition: 150ms ease-in-out;
+  --ha-transition:      150ms ease-in-out;
+  --ha-duration-fast:   100ms;
+  --ha-duration-normal: 150ms;
+  --ha-duration-slow:   250ms;
 }
 ```
+
+These are the **classic** preset values from `_tokens.css`, which also defines the full primary, accent,
+neutral, status, spacing, shadow and z-index scales (excerpt above). The default `terminal` preset
+overrides many of them; see [Theme Presets](#theme-presets).
 
 ### Theme Presets
 
