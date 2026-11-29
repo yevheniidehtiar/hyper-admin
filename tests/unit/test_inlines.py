@@ -16,11 +16,6 @@ from hyperadmin.views.forms import InlineFormRow, InlineFormset
 # ---------------------------------------------------------------------------
 
 
-class ParentModel(BaseModel):
-    id: int | None = None
-    name: str = ""
-
-
 class ChildModel(BaseModel):
     id: int | None = None
     parent_id: int | None = None

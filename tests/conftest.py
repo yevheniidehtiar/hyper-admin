@@ -11,10 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from hyperadmin.core.csrf import CsrfTokenSigner
 
-# WIP: oauth backend test requires cryptography + providers/tokens modules not yet merged.
-# Remove this entry once the oauth package is complete (issue #441).
-collect_ignore = ["unit/test_oauth_backend.py"]
-
 _ClientT = TypeVar("_ClientT", bound="httpx.Client | httpx.AsyncClient")
 
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import types
 import uuid
 from dataclasses import dataclass
@@ -8,7 +7,7 @@ from dataclasses import field as dc_field
 from datetime import date, datetime, tzinfo
 from datetime import timezone as dt_timezone
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Any, ClassVar, Union, get_args, get_origin
 
 from markupsafe import Markup
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -417,26 +416,6 @@ def relation_widget(
     return plain(
         choices_url=choices_url, choices=choices, preload=preload, dependent_on=dependent_on
     )
-
-
-def hybrid_to_python(raw: str | list[str], storage: Literal["json", "csv"]) -> list[str]:
-    """Deserialise a stored hybrid list field back to a Python list of strings."""
-    if isinstance(raw, list):
-        return [str(v) for v in raw]
-    if not raw:
-        return []
-    if storage == "json":
-        parsed = json.loads(raw)
-        return [str(v) for v in parsed]
-    # csv
-    return [v.strip() for v in raw.split(",") if v.strip()]
-
-
-def hybrid_to_storage(value: list[str], storage: Literal["json", "csv"]) -> str:
-    """Serialise a Python list of strings to the chosen storage format."""
-    if storage == "json":
-        return json.dumps(value)
-    return ",".join(value)
 
 
 def field_is_required(field: Any) -> bool:
