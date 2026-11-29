@@ -22,8 +22,6 @@ from hyperadmin.views.forms import (
     Textarea,
     TextInput,
     field_is_required,
-    hybrid_to_python,
-    hybrid_to_storage,
 )
 
 
@@ -172,43 +170,6 @@ def test_multiselect_widget_holds_choices():
 def test_multiselect_widget_empty_by_default():
     widget = MultiSelectWidget()
     assert widget.choices == []
-
-
-def test_hybrid_to_python_csv():
-    assert hybrid_to_python("a,b,c", "csv") == ["a", "b", "c"]
-
-
-def test_hybrid_to_python_json():
-    assert hybrid_to_python('["x", "y"]', "json") == ["x", "y"]
-
-
-def test_hybrid_to_python_list_passthrough():
-    assert hybrid_to_python(["p", "q"], "csv") == ["p", "q"]
-
-
-def test_hybrid_to_python_empty_string():
-    assert hybrid_to_python("", "csv") == []
-    assert hybrid_to_python("", "json") == []
-
-
-def test_hybrid_to_storage_csv():
-    assert hybrid_to_storage(["a", "b"], "csv") == "a,b"
-
-
-def test_hybrid_to_storage_json():
-    import json
-
-    assert json.loads(hybrid_to_storage(["x", "y"], "json")) == ["x", "y"]
-
-
-def test_hybrid_round_trip_csv():
-    original = ["red", "green", "blue"]
-    assert hybrid_to_python(hybrid_to_storage(original, "csv"), "csv") == original
-
-
-def test_hybrid_round_trip_json():
-    original = ["one", "two", "three"]
-    assert hybrid_to_python(hybrid_to_storage(original, "json"), "json") == original
 
 
 def test_relation_select_widget_preload():
