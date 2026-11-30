@@ -64,6 +64,9 @@ rm erp.db
 uv run fastapi dev examples/erp/main.py
 ```
 
+Invoices carry a `version` column for optimistic concurrency. A database created before it was
+added (a kept `erp.db` or PostgreSQL) needs it: `ALTER TABLE erp_invoices ADD COLUMN version INTEGER NOT NULL DEFAULT 1`.
+
 ---
 
 ## Realtime
