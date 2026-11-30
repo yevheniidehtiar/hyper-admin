@@ -56,6 +56,8 @@ creates:
 - 500+ invoices with line items and journal entries
 - 800+ bills with line items and journal entries
 - A complete chart of accounts
+- 3 example groups (Bookkeepers, Sales, Auditors) with no members, for the permissions matrix;
+  these are added on every start, also to an existing database
 
 To re-seed, delete the SQLite file and restart:
 
@@ -93,9 +95,13 @@ requests and only logs warnings; events are not delivered across workers until i
 
 | Account | Password | Use |
 |---|---|---|
-| `demo` | `demo` | Full ERP access except users, groups and permissions |
-| `demo2` | `demo2` | Same permissions as `demo`: sign in from a second window to watch live updates |
-| `demo_ro` | `demo_ro` | Read-only: only `view_*` permissions, still receives live updates |
+| `demo` | `demo` | Full ERP access, plus the permissions matrix for the seeded example groups; cannot manage users or its own permissions |
+| `demo2` | `demo2` | Same permissions as `demo`: sign in from a second window to watch live updates or trigger the conflict dialog |
+| `demo_ro` | `demo_ro` | Read-only: only `view_*` permissions, no permissions matrix (403), still receives live updates |
+
+The seeded groups have no members, so editing their grids changes no account's access:
+Bookkeepers keep the ledger and pay bills and read sales, Sales raise invoices and manage
+customers with no ledger access, and Auditors view everything.
 
 ---
 
