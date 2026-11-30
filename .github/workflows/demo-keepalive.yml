@@ -1,0 +1,48 @@
+name: Demo keep-alive
+permissions: {}
+
+# Keeps the hosted ERP demo (render.yaml, Render free plan) awake. Free services spin down
+# after about 15 minutes without traffic and the next visitor then waits about a minute
+# (91 s measured on 2026-11-30). This job requests the login page every five minutes, the
+# shortest schedule GitHub allows, so the service never goes idle long enough to sleep.
+#
+# Cost: one short job every five minutes on a GitHub-hosted runner (free for a public
+# repository), and a service that never sleeps runs around the clock, which counts against
+# the Render free plan's monthly instance hours. Those hours are shared by every free service
+# in the same Render workspace, so check Render's current free-plan limits before relying on
+# this. GitHub runs schedules on a best-effort basis, so a delayed run can still let the
+# service sleep now and then.
+# Alternative: a Render paid plan does not sleep and makes this workflow unnecessary.
+# To turn the keep-alive off, delete this file.
+#
+# GitHub only runs scheduled workflows from the default branch (master), so this starts
+# after the release that brings the file to master.
+#
+# A failed ping shows as a warning on the run, not a red run: an outage of the demo would
+# otherwise send a failure email every five minutes.
+#
+# It needs no secrets and no environment, and it has its own concurrency group: sharing
+# the "demo" group of demo.yml would cancel the nightly reset. Never add a pull_request
+# trigger.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: demo-keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Request the demo login page
+        run: |
+          if ! curl --fail --silent --show-error --output /dev/null \
+            --max-time 150 --retry 2 --retry-delay 15 --retry-all-errors \
+            --write-out "HTTP %{http_code} in %{time_total} s\n" \
+            https://hyper-admin-demo.onrender.com/admin/login; then
+            echo "::warning::The demo did not answer the login page request"
+          fi
