@@ -32,7 +32,7 @@ a backend-only team gets on top, without writing frontend code:
 | Code to UI | The model and admin options next to the list they generate | [Walkthrough](#define-the-backend-get-the-ui) |
 | Presence | Two users on one invoice see each other, live | [Realtime](guides/realtime.md) |
 | Live lists | A save in one browser updates the list in the other, no reload | [Realtime](guides/realtime.md#live-crud-notifications) |
-| Conflict dialog | `demo` and `demo2` sign in from two browsers and save the same invoice; the second save gets a field-by-field diff | `AdminOptions(enforce_occ=True)` |
+| Conflict dialog | Two people save the same order; the second gets a field-by-field diff | `AdminOptions(enforce_occ=True)` |
 | Large tables | 1.2 million rows: keyset pages, relations in one query, cached totals | [Performance](guides/performance.md) |
 | Load testing | `hyperadmin seed`, then a read run and a write run with Locust, logins excluded | [Load testing](compatibility.md#load-testing-your-own-deployment) |
 | Plugins | Dashboard widgets, the ERP's pivot reports with a chart, background tasks, Logfire traces | [Reports and dashboard](plugins/reports.md), [Background tasks](plugins/tasks.md), [Logfire](plugins/logfire.md) |
@@ -215,10 +215,23 @@ them, so the Arabic shot shows the right-to-left layout with English text. See
 ## Hosted demo
 
 **[hyper-admin-demo.onrender.com/admin/](https://hyper-admin-demo.onrender.com/admin/)** —
-sign in with **`demo` / `demo`**.
+sign in with one of the public accounts listed on the login page:
 
-The demo account can manage every ERP record (contacts, invoices, bills, accounts, journal
-entries, the profit-and-loss report) but not users, groups or permissions.
+| Account | Password | What it can do |
+|---|---|---|
+| `demo` | `demo` | Manage every ERP record and edit the example groups' permission grids |
+| `demo2` | `demo2` | The same as `demo`; use it in a second browser |
+| `demo_ro` | `demo_ro` | View only: no Create, Edit or Delete buttons, no permissions matrix |
+
+`demo` and `demo2` can manage every ERP record (contacts, invoices, bills, accounts, journal
+entries, the profit-and-loss report) and edit the permission grids of the three example groups
+(Bookkeepers, Sales, Auditors) in the permissions matrix. Those groups have no members, so a
+change there does not alter any account's access. Neither account can manage users or change
+its own permissions.
+
+To see the conflict dialog, sign in as `demo` in one browser and as `demo2` in another (or a
+private window), open the Edit page of the same invoice in both, change a field in each, then
+save in `demo2` first. The save in `demo` shows a field-by-field diff instead of overwriting.
 
 - It runs on a free plan and sleeps after 15 minutes without visitors, so the first page
   can take about a minute to load.
