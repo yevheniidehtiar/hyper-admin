@@ -52,9 +52,11 @@ async def lifespan(app: FastAPI):
         await admin._sync_permissions()
 
         # 3. Seed data
-        from examples.erp.seed import seed_db, seed_demo_user  # noqa: PLC0415
+        from examples.erp.seed import seed_db, seed_demo_user, seed_groups  # noqa: PLC0415
 
         await seed_db()
+        # Groups for the permissions matrix, in every mode (they have no members).
+        await seed_groups()
         if DEMO_MODE:
             await seed_demo_user()
     yield
