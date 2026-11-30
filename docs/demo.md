@@ -32,7 +32,7 @@ a backend-only team gets on top, without writing frontend code:
 | Code to UI | The model and admin options next to the list they generate | [Walkthrough](#define-the-backend-get-the-ui) |
 | Presence | Two users on one invoice see each other, live | [Realtime](guides/realtime.md) |
 | Live lists | A save in one browser updates the list in the other, no reload | [Realtime](guides/realtime.md#live-crud-notifications) |
-| Conflict dialog | Two people save the same order; the second gets a field-by-field diff | `AdminOptions(enforce_occ=True)` |
+| Conflict dialog | `demo` and `demo2` sign in from two browsers and save the same invoice; the second save gets a field-by-field diff | `AdminOptions(enforce_occ=True)` |
 | Large tables | 1.2 million rows: keyset pages, relations in one query, cached totals | [Performance](guides/performance.md) |
 | Load testing | `hyperadmin seed`, then a read run and a write run with Locust, logins excluded | [Load testing](compatibility.md#load-testing-your-own-deployment) |
 | Plugins | Dashboard widgets, the ERP's pivot reports with a chart, background tasks, Logfire traces | [Reports and dashboard](plugins/reports.md), [Background tasks](plugins/tasks.md), [Logfire](plugins/logfire.md) |
