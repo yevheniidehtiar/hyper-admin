@@ -5,8 +5,9 @@ build-backend = "hatchling.build"
 [project]  # https://packaging.python.org/en/latest/specifications/pyproject-toml/
 name = "hyper-admin"
 version = "1.0.0"
-description = "A modern, Pydantic-native admin interface for FastAPI, powered by HTMX."
+description = "The Django-admin experience for FastAPI, generated from your Pydantic, SQLModel or SQLAlchemy models."
 readme = "README.md"
+keywords = ["fastapi", "admin", "admin-panel", "htmx", "pydantic", "sqlalchemy", "sqlmodel", "django-admin", "dashboard"]
 authors = [
   { name = "Yevhenii Dehtiar", email = "yevhenii.dehtiar@gmail.com" },
 ]
@@ -14,6 +15,7 @@ license = { text = "MIT" }
 requires-python = ">=3.11,<4.0"
 classifiers = [
   "Development Status :: 5 - Production/Stable",
+  "Environment :: Web Environment",
   "Framework :: FastAPI",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
@@ -24,6 +26,8 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
   "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Internet :: WWW/HTTP :: Dynamic Content",
+  "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
   "fastapi>=0.116.0",
@@ -59,6 +63,7 @@ hyperadmin = "hyperadmin.__main__:app"
 Homepage = "https://github.com/yevheniidehtiar/hyper-admin"
 Repository = "https://github.com/yevheniidehtiar/hyper-admin"
 Documentation = "https://yevheniidehtiar.github.io/hyper-admin"
+Demo = "https://hyper-admin-demo.onrender.com/admin/"
 Changelog = "https://github.com/yevheniidehtiar/hyper-admin/blob/master/CHANGELOG.md"
 Issues = "https://github.com/yevheniidehtiar/hyper-admin/issues"
 
@@ -118,6 +123,13 @@ oauth = [
   # from a network failure) next to PKCE support.
   "httpx-oauth>=0.15,<1.0",
   "cryptography>=44.0.1",  # Fernet: OAuth tokens encrypted at rest
+]
+mysql = [
+  # MySQL / MariaDB: aiomysql is the async driver for the app (`mysql+aiomysql://`), pymysql the
+  # sync one `hyperadmin seed` maps it to. Exercised by examples/mysql/ and tests/mysql/.
+  "aiomysql>=0.2.0",
+  "pymysql>=1.1.1,<1.2",  # 1.2 poisons escape_bytes_prefixed, which aiomysql 0.3.2 imports: every bytes parameter raises
+  "cryptography>=44.0.1",  # caching_sha2_password (MySQL 8 default) needs it in pymysql
 ]
 loadtest = [
   "locust>=2.46.0",

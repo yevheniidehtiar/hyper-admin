@@ -103,7 +103,7 @@ Server-rendered SVG first: a Jinja2 macro emits the `<svg>`, themed by tokens, s
 - Data inside the plot stays left-to-right in RTL; the frame (title, legend, period switch) mirrors. Tick labels and tooltips use locale number, date and currency formats.
 - The optional client-side layer (`interactive=True`) is vendored, pinned, loaded only on that report page, and the SVG still renders without it.
 
-## Flows (v0.5.4 – v0.5.7)
+## Flows
 
 Eight flow components sit on the pieces above: **BulkActionFlow**, **AutocompleteStates**, **ReportPage** (with the CrosstabTable), **FilterSidebar**, **SavedViews**, **PanelStates**, **PermissionMatrix** and **ObjectPermissionPopover**. Rules they share:
 
@@ -166,9 +166,24 @@ Name mapping, where the shipped CSS keeps an older name:
 
 ## Implementing the rest
 
-- The table's card layout is still a viewport media query at `ha-bp-md`. Moving it to a container query on the table wrapper (`container: ha-table / inline-size`) lets a table in a narrow panel or dialog turn into cards too.
-- Wave 1 building blocks are specified but not shipped: Menu, Combobox, Progress, Banner and Popover (`components/<Name>/`). Their CSS is in `components/bundle.css` and `--ha-z-popover` is already in `_tokens.css`; port each into its own partial when the first milestone needs it (Menu and Combobox for v0.5.5 bulk actions and AutocompleteWidget, Banner for v0.6.0a and v0.5.3, Progress for bulk jobs and exports, Popover for field help and disabled reasons). The connection-lost notice in the Presence preview now uses `.ha-banner--warning`.
-- Wave 2 flow designs are specified but not shipped: BulkActionFlow, AutocompleteStates, ReportPage (with the CrosstabTable), FilterSidebar, SavedViews, PanelStates, PermissionMatrix and ObjectPermissionPopover (`components/<Name>/`). Their CSS is the "Wave 2" section of `components/bundle.css`. Port each into its own partial (for example `_bulk.css`, `_filters.css`, `_permissions.css`) with its milestone; the reports CSS ships with the `hyperadmin-reports` plugin. The in-flight `bulk_form.html` / `bulk_result.html` should move to the design-system classes listed in the BulkActionFlow guidelines.
-- Components the templates do not emit yet: status pills (enum columns still print `Status.PAID`), stat cards, charts, dialogs other than the shared delete confirmation (`components/confirm_delete_dialog.html`; custom actions still use `hx-confirm`), breadcrumbs, presence avatars and the density switch. Their CSS is in `components/bundle.css`.
-- First load stays under 150 KB of CSS, fonts and JS: split each font into a Latin and a Cyrillic+Greek file with `unicode-range`, so a Latin-script page downloads only the Latin halves.
-- Copy still to bring to sentence case: "Create New Invoice" and "Invoice List" should read "Add invoice" and "Invoices"; that changes translation message IDs, so it goes with a catalogue update.
+Shipped. Wave 1 building blocks and the Wave 2 flows are in the repository, ported under the classes the design uses:
+
+| Design system | Shipped as |
+|---|---|
+| Menu, Progress, Banner, Popover | macros in `templates/components/menu.html`, `progress.html`, `banner.html`, `popover.html`, styled by `_menu.css`, `_progress.css`, `_banner.css`, `_popover.css`. Menu is used by the reports plugin's page; Banner by the tasks plugin's pages |
+| Combobox, AutocompleteStates | `templates/widgets/autocomplete.html` with `static/js/autocomplete.js` and `_autocomplete.css`; the command palette is a combobox in `components/command_palette.html` |
+| Status pills | `components/pill.html` and the `ha_pill` filter: enum columns in `components/table_body.html` render as pills (tone from `__ha_tones__` or the built-in table) |
+| BulkActionFlow | bar and checkbox column in `components/bulk_toolbar.html` / `table.html`; `components/bulk_form.html` and `components/bulk_result.html` (the page versions `bulk_form.html` and `bulk_result.html` add breadcrumbs); CSS in `_table.css` |
+| FilterSidebar, SavedViews | `components/filter_sidebar.html` and `components/saved_views.html`, styled by `_filter.css` |
+| PanelStates | `components/panel_states.html`, `panel_tab_strip.html` and `panel_document.html`, styled by `_panels.css` |
+| PermissionMatrix, ObjectPermissionPopover | `templates/permissions/matrix.html` and `object_popover.html`, styled by `_permissions.css` |
+| ReportPage, CrosstabTable, StatCard, Chart | the `hyperadmin-reports` plugin (`plugins/hyperadmin-reports/`: `reports/_page.html`, `dashboard/_stat.html`, `hyperadmin_reports/charts/`, with its own `reports.css`, `dashboard.css`, `charts.css`) |
+| Dialogs, breadcrumbs, presence | `components/confirm_delete_dialog.html`, `conflict_dialog.html`, `shortcuts_overlay.html`; `.ha-crumbs` on the bulk pages; `components/presence_banner.html` |
+
+Still open:
+
+- The table's card layout is still a viewport media query (`max-width: 767px` in `_table.css`). Moving it to a container query on the table wrapper (`container: ha-table / inline-size`) lets a table in a narrow panel or dialog turn into cards too.
+- Custom actions on the detail page still use `hx-confirm` (`templates/detail.html`) instead of a styled dialog.
+- The density switch has no UI: `[data-density="compact"]` exists in `_layout.css`, but nothing in the templates sets it. Presence shows as a text banner, not avatars.
+- First load stays under 150 KB of CSS, fonts and JS: split each font into a Latin and a Cyrillic+Greek file with `unicode-range`, so a Latin-script page downloads only the Latin halves. The fonts ship as one variable file each.
+- Copy still to bring to sentence case: the ERP example's dashboard quick actions read "Create New Invoice" (`examples/erp/templates/dashboard.html`); the design says "Add invoice".

@@ -16,7 +16,7 @@ what each real-app run showed, and the timings we measured.
 | Legacy `declarative_base()` | Classic declarative models | Open WebUI (44 models) |
 | SQLAlchemy 2.1 | 2.1.x | Mealie (SQLAlchemy 2.1.6) |
 | Sync SQLAlchemy apps | The host writes with a sync engine and HyperAdmin reads the same database through an async driver | Mealie |
-| Databases | SQLite (`aiosqlite`), PostgreSQL (async driver, for example `asyncpg`) | CI and examples on SQLite; Polar and the load-test stack on PostgreSQL |
+| Databases | SQLite (`aiosqlite`), PostgreSQL (async driver, for example `asyncpg`), MySQL 8.4 and MariaDB 11.4 (`aiomysql`) | CI and examples on SQLite; Polar and the load-test stack on PostgreSQL; [`examples/mysql/`](examples.md#mysql-mysql-and-mariadb) and the ERP example on MySQL and MariaDB |
 | Primary keys | `int`, `uuid.UUID`, natural `str`; composite keys are list-only | CI, [Bring your own app](guides/existing-app.md), Polar, Open WebUI |
 | Auth | Built-in session auth with MFA, or your own auth through `ExternalAuth` | CI, [`examples/byoa/`](examples.md#byoa-bring-your-own-app) |
 
@@ -24,7 +24,37 @@ Column types that work without configuration include enums (`SAEnum` and enums w
 `TypeDecorator`), JSON and JSONB, `server_default` timestamps, timezone-aware datetimes,
 deferred columns (left out of lists and forms), and single-table-inheritance subclasses.
 
-MySQL is not verified: neither CI nor a real-app run covers it.
+### MySQL and MariaDB
+
+MySQL 8.4 and MariaDB 11.4 are checked by hand, with the [`mysql` example](examples.md#mysql-mysql-and-mariadb)
+and the ERP example, both through `aiomysql` 0.3.2. CI does not run a MySQL service yet, so a
+regression is caught only when someone runs the probe again.
+
+| App | Database | Models | Result |
+|---|---|---|---|
+| `examples/mysql` (one column of almost every MySQL type) | MySQL 8.4.13 | 6 | list, search, every column as sort and filter, detail and edit; each edit form posted back unchanged and a new row created from it · 303 requests · no failures, no changed columns |
+| `examples/mysql` | MariaDB 11.4.14 | 6 | the same 303 requests · no failures, no changed columns |
+| `examples/erp` (SQLModel, signed in) | MySQL 8.4.13 | 16 | the same checks · 542 requests · no failures, no changed columns |
+
+The first run found problems that are fixed. Editing and saving a row on a plain SQLAlchemy
+model changed data it should not have touched:
+
+| Problem | Effect |
+|---|---|
+| `bytes` columns (`BINARY`, `BLOB`) showed a Python repr, and the repr was written back | A save overwrote the stored bytes, or failed with `Data too long` on a fixed-width column. Now a hex textarea |
+| `JSON` columns showed a Python repr in a text input | The form rejected its own value ("Input should be a valid dictionary"). Now a JSON textarea |
+| A `SET` column was capped at the length of its longest member | A value with two members was rejected. Now comma separated |
+| A nullable boolean stored as `NULL` came back as `False` | Any save of the row replaced `NULL` with `false`. An untouched box now keeps `NULL` |
+
+Things to know when you run on MySQL:
+
+- `mysql.DOUBLE`, `mysql.REAL` and `mysql.FLOAT(m, d)` return `Decimal` rounded to 10 places
+  unless the column is declared with `asdecimal=False`; a save writes the rounded value back.
+- `aiomysql` 0.3.2 does not work with `pymysql` 1.2: every `bytes` parameter raises
+  `TypeError: 'str' object is not callable`. The `mysql` extra caps `pymysql` below 1.2.
+- MySQL refuses a `VARCHAR` with no length. SQLModel `str` fields get 255; a SQLAlchemy type
+  with a bare `String` impl, such as `fastapi_storages.FileType`, needs a length.
+- A bare `ENUM('a','b')` without a Python `Enum` class renders as a text input, not a select.
 
 ## Tested on real open-source apps
 

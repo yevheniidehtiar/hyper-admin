@@ -1,0 +1,4 @@
+{%- from "components/_macros.html" import field_wrapper -%}
+{%- call field_wrapper(field) -%}
+  <textarea id="{{- field.name -}}" name="{{- field.name -}}" class="ha-textarea ha-encoded" spellcheck="false" aria-invalid="{{- 'true' if field.errors else 'false' -}}">{{- widget.dump(field.value) -}}</textarea>
+{%- endcall -%}

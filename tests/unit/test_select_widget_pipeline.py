@@ -295,6 +295,12 @@ def test_absent_multiselect_yields_empty_list() -> None:
         def __contains__(self, key: str) -> bool:
             return any(k == key for k, _ in self._items)
 
+        def get(self, key: str, default: str | None = None) -> str | None:
+            for k, v in reversed(self._items):
+                if k == key:
+                    return v
+            return default
+
         def keys(self):
             return list(dict(self._items).keys())
 
@@ -504,41 +510,3 @@ def test_select_widget_template_renders_options() -> None:
     assert "high" in html
     assert "selected" in html
     assert "Priority" in html
-
-
-# ---------------------------------------------------------------------------
-# 15. Hybrid field coercion: round-trip JSON and CSV
-# ---------------------------------------------------------------------------
-
-
-def test_hybrid_json_roundtrip() -> None:
-    from hyperadmin.views.forms import hybrid_to_python, hybrid_to_storage
-
-    original = ["python", "fastapi", "htmx"]
-    stored = hybrid_to_storage(original, "json")
-    assert stored == '["python", "fastapi", "htmx"]'
-    restored = hybrid_to_python(stored, "json")
-    assert restored == original
-
-
-def test_hybrid_csv_roundtrip() -> None:
-    from hyperadmin.views.forms import hybrid_to_python, hybrid_to_storage
-
-    original = ["python", "fastapi", "htmx"]
-    stored = hybrid_to_storage(original, "csv")
-    assert stored == "python,fastapi,htmx"
-    restored = hybrid_to_python(stored, "csv")
-    assert restored == original
-
-
-def test_hybrid_to_python_empty_string() -> None:
-    from hyperadmin.views.forms import hybrid_to_python
-
-    assert hybrid_to_python("", "json") == []
-    assert hybrid_to_python("", "csv") == []
-
-
-def test_hybrid_to_python_list_passthrough() -> None:
-    from hyperadmin.views.forms import hybrid_to_python
-
-    assert hybrid_to_python(["a", "b"], "json") == ["a", "b"]

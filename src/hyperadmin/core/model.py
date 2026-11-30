@@ -1,18 +1,12 @@
 """This module will contain the base HyperAdminModel class."""
 
 import abc
-import sys
-from typing import TYPE_CHECKING, Any, Union
+from typing import TYPE_CHECKING, Any, Self, Union
+
+from pydantic import BaseModel
 
 from hyperadmin.core.adapters import BaseAdapter
 from hyperadmin.core.display import humanize_class_name, pluralize
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
-
-from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

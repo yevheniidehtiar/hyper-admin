@@ -95,6 +95,12 @@ class FakeFormData:
     def __contains__(self, key: str) -> bool:
         return any(k == key for k, _ in self._items)
 
+    def get(self, key: str, default: str | None = None) -> str | None:
+        for k, v in reversed(self._items):
+            if k == key:
+                return v
+        return default
+
     def keys(self):
         return list(dict(self._items).keys())
 
