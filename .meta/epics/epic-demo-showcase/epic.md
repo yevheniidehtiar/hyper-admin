@@ -44,6 +44,7 @@ The docs screenshots (the Bookkeepers matrix, the conflict dialog) come from the
 | P1 | st-demo-03 | ci: keep the hosted demo awake |
 | P2 | st-demo-04 | feat(examples): let the demo accounts edit group grids (needs the owner's decision) |
 | P2 | st-demo-05 | test(e2e): replay what `docs/demo.md` promises against the ERP example |
+| P3 | st-demo-06 | feat(core): hide the optimistic-concurrency version field on detail pages |
 
 ## Order
 
