@@ -65,6 +65,8 @@ PLUGIN_NAME = "permissions-matrix"
 PAGE_PREFIX = "/permissions-matrix"
 #: ``HX-Trigger`` value of a committed save (the matrix and the popover both send it).
 SAVED_TRIGGER = "permissions-saved"
+#: Longest object pk an object rule stores (``GroupObjectPermission.object_pk``'s length).
+OBJECT_PK_MAX_LENGTH = 255
 #: Route names (``hyperadmin:<name>``).
 ROUTE_GRID = "permissions-matrix"
 ROUTE_SAVE = "permissions-matrix-save"
@@ -460,7 +462,11 @@ class PermissionMatrixPage:
         op = str(form.get("op", "add"))
         codename = str(form.get("codename", ""))
         object_pk = str(form.get("object_pk", "")).strip()
-        if op not in {"add", "remove"} or codename not in context["codenames"] or not object_pk:
+        if (
+            op not in {"add", "remove"}
+            or codename not in context["codenames"]
+            or not 0 < len(object_pk) <= OBJECT_PK_MAX_LENGTH
+        ):
             raise HTTPException(status_code=400, detail="Invalid object rule")
         key = ObjectRuleKey(model=context["model"], codename=codename, object_pk=object_pk)
         context["object_pk"] = object_pk
