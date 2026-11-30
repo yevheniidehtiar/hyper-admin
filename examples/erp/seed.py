@@ -418,7 +418,10 @@ async def seed_demo_user() -> None:
     None is a superuser: ``demo`` and ``demo2`` hold every synced permission except those
     on the built-in auth models, so visitors can use the whole app but cannot change
     users, groups, permissions or passwords; ``demo_ro`` holds only the ``view_*`` ones.
-    Run after permissions are synced.
+    Plugin codenames count as non-auth, so ``demo`` and ``demo2`` also hold the matrix's
+    ``change_groups_permissions`` and may save the seeded groups' grids (never a grant
+    they lack themselves, so no auth-model one); groups have no members, so that changes
+    no account's access. Run after permissions are synced.
     """
     auth_names = {model.__name__.lower() for model in AUTH_MODELS}
     async with AsyncSession(engine, expire_on_commit=False) as session:

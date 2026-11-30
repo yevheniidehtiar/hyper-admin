@@ -152,6 +152,185 @@ def test_seeding_is_idempotent() -> None:
     assert links == unique_links
 
 
+def test_demo_and_demo2_hold_the_matrix_codename_and_demo_ro_does_not() -> None:
+    """
+    Scenario: only the writable demo accounts may save a group grid
+      Given the permissions matrix codename is synced as a plugin permission
+      When  seed_demo_user() runs
+      Then  demo and demo2 hold change_groups_permissions
+      And   demo_ro does not
+    """
+    held = _run("""
+        async def main():
+            engine = await setup()
+            async with AsyncSession(engine) as session:
+                session.add(Permission(
+                    codename="change_groups_permissions", name="matrix",
+                    content_type="plugin:permissions-matrix",
+                ))
+                await session.commit()
+            await seed.seed_demo_user()
+            print(json.dumps({
+                name: "change_groups_permissions" in await codenames(engine, name)
+                for name in ("demo", "demo2", "demo_ro")
+            }))
+        asyncio.run(main())
+    """)
+
+    assert held == {"demo": True, "demo2": True, "demo_ro": False}
+
+
+# The ERP app in demo mode on an in-memory database (E2E_TESTING), driven by one
+# TestClient. ``login`` switches the signed-in account; ``db`` runs a query on the
+# app's own event loop, because the in-memory database is one shared connection.
+_DEMO_APP = """
+from fastapi.testclient import TestClient
+from hyperadmin.core.csrf import CsrfTokenSigner
+from examples.erp.db import engine as app_engine
+from examples.erp.main import app
+
+SAVE = "/admin/permissions-matrix/save"
+
+def login(client, username):
+    client.cookies.clear()
+    token = CsrfTokenSigner(app.state.admin.settings.secret_key).issue()
+    client.cookies.set("hyperadmin_csrf", token)
+    client.headers["X-CSRF-Token"] = token
+    response = client.post("/admin/login", data={"username": username, "password": username})
+    assert response.status_code == 200, response.status_code
+
+def db(client, fn):
+    async def run():
+        async with AsyncSession(app_engine, expire_on_commit=False) as session:
+            return await fn(session)
+    return client.portal.call(run)
+
+def sales(client):
+    async def fn(session):
+        from hyperadmin.auth.models import Group, GroupPermission
+        group = (await session.execute(select(Group).where(Group.name == "Sales"))).scalar_one()
+        rows = await session.execute(
+            select(Permission.codename)
+            .join(GroupPermission, GroupPermission.permission_id == Permission.id)
+            .where(GroupPermission.group_id == group.id)
+        )
+        return group.id, group.permissions_version, sorted(rows.scalars().all())
+    return db(client, fn)
+
+def envelope(group_id, version, model, codename, **extra):
+    changes = [{"model": model, "codename": codename, "granted": True}]
+    return {"group_id": group_id, "version": version, "changes": changes, **extra}
+"""
+
+
+def _run_demo_app(body: str) -> Any:
+    return _run(_DEMO_APP + textwrap.dedent(body), HYPERADMIN_DEMO="1")
+
+
+def test_demo_and_demo2_may_save_a_group_grid() -> None:
+    """
+    Scenario: demo and demo2 may save a group grid
+      Given the ERP example runs in demo mode with the seeded Sales group
+      When  demo grants delete_contact to Sales, then demo2 grants delete_invoice
+      Then  both saves answer 200
+      And   Sales holds both permissions
+    """
+    statuses, granted = _run_demo_app("""
+        with TestClient(app) as client:
+            statuses = []
+            for username, model, codename in (
+                ("demo", "contact", "delete_contact"),
+                ("demo2", "invoice", "delete_invoice"),
+            ):
+                login(client, username)
+                group_id, version, _ = sales(client)
+                response = client.post(SAVE, json=envelope(group_id, version, model, codename))
+                statuses.append(response.status_code)
+            print(json.dumps([statuses, sales(client)[2]]))
+    """)
+
+    assert statuses == [200, 200]
+    assert {"delete_contact", "delete_invoice"} <= set(granted)
+
+
+def test_a_stale_grid_save_shows_the_conflict_banner() -> None:
+    """
+    Scenario: a stale grid save shows the conflict banner
+      Given the Sales grid is open for demo and for demo2 at the same version
+      When  demo saves a change and then demo2 saves from the stale grid
+      Then  demo2 gets a 409 with the conflict banner
+      And   demo2's change is not written
+    """
+    first, second, banner, granted = _run_demo_app("""
+        with TestClient(app) as client:
+            login(client, "demo")
+            group_id, version, _ = sales(client)
+            first = client.post(SAVE, json=envelope(group_id, version, "contact", "delete_contact"))
+            login(client, "demo2")
+            second = client.post(SAVE, json=envelope(group_id, version, "invoice", "delete_invoice"))
+            banner = "Permissions changed elsewhere" in second.text
+            print(json.dumps([first.status_code, second.status_code, banner, sales(client)[2]]))
+    """)
+
+    assert (first, second, banner) == (200, 409, True)
+    assert "delete_contact" in granted
+    assert "delete_invoice" not in granted
+
+
+def test_the_read_only_account_cannot_save() -> None:
+    """
+    Scenario: the read-only account cannot save
+      Given demo_ro is signed in to the ERP example in demo mode
+      When  demo_ro tries to save a change to the Sales grid
+      Then  the save is refused with a 403
+      And   the grid and its version are unchanged
+    """
+    status, before, after = _run_demo_app("""
+        with TestClient(app) as client:
+            login(client, "demo_ro")
+            before = sales(client)
+            group_id, version, _ = before
+            response = client.post(SAVE, json=envelope(group_id, version, "contact", "delete_contact"))
+            print(json.dumps([response.status_code, before, sales(client)]))
+    """)
+
+    assert status == 403
+    assert after == before
+
+
+def test_the_matrix_save_cannot_reach_users_or_auth_permissions() -> None:
+    """
+    Scenario: a demo save changes only the group's grants
+      Given demo is signed in to the ERP example in demo mode
+      When  demo grants add_user to Sales, posts a membership field, then saves a valid change
+      Then  the add_user grant is refused with a 403 and the membership post with a 400
+      And   no user permission or group membership changes
+    """
+    statuses, before, after, granted = _run_demo_app("""
+        async def links(session):
+            from hyperadmin.auth.models import UserGroup
+            perms = await session.execute(select(UserPermission.user_id, UserPermission.permission_id))
+            members = await session.execute(select(UserGroup.user_id, UserGroup.group_id))
+            return [sorted(map(list, perms.all())), sorted(map(list, members.all()))]
+
+        with TestClient(app) as client:
+            login(client, "demo")
+            before = db(client, links)
+            group_id, version, _ = sales(client)
+            auth = client.post(SAVE, json=envelope(group_id, version, "user", "add_user"))
+            member = client.post(
+                SAVE, json=envelope(group_id, version, "contact", "delete_contact", user_ids=[1])
+            )
+            valid = client.post(SAVE, json=envelope(group_id, version, "contact", "delete_contact"))
+            statuses = [auth.status_code, member.status_code, valid.status_code]
+            print(json.dumps([statuses, before, db(client, links), sales(client)[2]]))
+    """)
+
+    assert statuses == [403, 400, 200]
+    assert after == before
+    assert "add_user" not in granted
+
+
 def test_realtime_settings_is_none_when_disabled() -> None:
     """
     Scenario: DEMO_REALTIME=0 turns realtime off
