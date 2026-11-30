@@ -1,6 +1,6 @@
 {
   "repo": "yevheniidehtiar/hyper-admin",
-  "last_sync": "2026-11-28T11:21:04.668Z",
+  "last_sync": "2026-11-30T20:39:01.823Z",
   "entities": {
     "dqmi_70iAUbv": {
       "local_hash": "sha256:0c241e5668b04857314c6bf866015a7d5715e683844b27f32c24f0fe99ce1743",
@@ -4178,6 +4178,48 @@
       "remote_hash": "sha256:c1bfdc0e9548a7316e16fd6f6832a2142e8b9f848791cb246a740545769abce7",
       "synced_at": "2026-11-28T11:20:47.704Z",
       "closed_on_remote": true
+    },
+    "ep-mysql-01": {
+      "github_issue_number": 1157,
+      "local_hash": "sha256:4c668faa21835d651feec3b7d9f6aef195b7b2b29bc7fbf29274965d4475a959",
+      "remote_hash": "sha256:4c668faa21835d651feec3b7d9f6aef195b7b2b29bc7fbf29274965d4475a959",
+      "synced_at": "2026-11-30T20:38:57.171Z"
+    },
+    "st-mysql-06": {
+      "github_issue_number": 1158,
+      "local_hash": "sha256:193ac7f3547da7990fda71f66c4a17064e727b50d4f2943fa0e315f734b424d6",
+      "remote_hash": "sha256:193ac7f3547da7990fda71f66c4a17064e727b50d4f2943fa0e315f734b424d6",
+      "synced_at": "2026-11-30T20:38:57.806Z"
+    },
+    "st-mysql-05": {
+      "github_issue_number": 1159,
+      "local_hash": "sha256:1644c25e46737723b5d47db7a9a34d83ddb1152ce23ccb530e23e0fb63b0b191",
+      "remote_hash": "sha256:1644c25e46737723b5d47db7a9a34d83ddb1152ce23ccb530e23e0fb63b0b191",
+      "synced_at": "2026-11-30T20:38:58.908Z"
+    },
+    "st-mysql-04": {
+      "github_issue_number": 1160,
+      "local_hash": "sha256:88239ffa482cbda63b16a54933816e9ac0e89e42eee2a95ab311da971178f3ea",
+      "remote_hash": "sha256:88239ffa482cbda63b16a54933816e9ac0e89e42eee2a95ab311da971178f3ea",
+      "synced_at": "2026-11-30T20:38:59.924Z"
+    },
+    "st-mysql-03": {
+      "github_issue_number": 1161,
+      "local_hash": "sha256:b9191a64443aeea700eedf79e008ab031719cebccd38cbf5479d127d35abba0f",
+      "remote_hash": "sha256:b9191a64443aeea700eedf79e008ab031719cebccd38cbf5479d127d35abba0f",
+      "synced_at": "2026-11-30T20:39:00.513Z"
+    },
+    "st-mysql-02": {
+      "github_issue_number": 1162,
+      "local_hash": "sha256:195c0fc556ae7c7c5fd9331c5a69b430b8e73a816af9139ef251b7768f0cc98a",
+      "remote_hash": "sha256:195c0fc556ae7c7c5fd9331c5a69b430b8e73a816af9139ef251b7768f0cc98a",
+      "synced_at": "2026-11-30T20:39:01.112Z"
+    },
+    "st-mysql-01": {
+      "github_issue_number": 1163,
+      "local_hash": "sha256:bab135f4bc56681574fc30dadb60ddedcc01d46e827f5590971edab6e679c013",
+      "remote_hash": "sha256:bab135f4bc56681574fc30dadb60ddedcc01d46e827f5590971edab6e679c013",
+      "synced_at": "2026-11-30T20:39:01.815Z"
     }
   }
 }
