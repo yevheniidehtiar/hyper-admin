@@ -34,6 +34,10 @@ class Invoice(SQLModel, table=True):
     date_issued: date
     date_due: date
     status: InvoiceStatus = Field(default=InvoiceStatus.DRAFT)
+    # Optimistic-concurrency token (InvoiceAdmin sets enforce_occ): every save bumps it,
+    # and a save from a form loaded at an older version gets the conflict dialog. The
+    # server default fills it for Core inserts that omit it (the bulk load-test seeder).
+    version: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
 
     customer_id: int = Field(foreign_key="erp_contacts.id")
     customer: Contact = Relationship(sa_relationship_kwargs={"lazy": "selectin"})

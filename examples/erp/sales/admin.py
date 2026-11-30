@@ -9,6 +9,7 @@ from examples.erp.filters import OverdueFilter
 from examples.erp.sales.models import Invoice, InvoiceItem, InvoiceStatus, TaxRate
 from hyperadmin.adapters.sqlmodel import SQLModelAdapter
 from hyperadmin.core.actions import action
+from hyperadmin.core.concurrency import StaleRecordError
 from hyperadmin.core.inlines import InlineModelSpec
 from hyperadmin.core.model import ModelAdmin
 from hyperadmin.core.options import AdminOptions
@@ -47,7 +48,10 @@ class InvoiceAdmin(ModelAdmin):
     search_fields: ClassVar[list[str]] = ["number"]
     # Demonstrates AdminOptions.inlines: invoice items are edited directly on
     # the Invoice create/update page instead of needing a separate list page.
+    # enforce_occ: two people saving the same invoice get the conflict dialog
+    # instead of the second save silently overwriting the first (Invoice.version).
     options: ClassVar[AdminOptions] = AdminOptions(
+        enforce_occ=True,
         inlines=[
             InlineModelSpec(
                 model=InvoiceItem,
@@ -70,11 +74,22 @@ class InvoiceAdmin(ModelAdmin):
 
     @action(label="Mark paid", bulk=True)
     async def mark_paid(self, request: Request, item_id: int, *, params: Any = None) -> None:  # noqa: ARG002
-        """Marks the selected Sent invoices as paid; other statuses are refused."""
+        """Marks the selected Sent invoices as paid; other statuses are refused.
+
+        The write carries the version it read, so it bumps the version (an edit form
+        opened before goes stale) and never overwrites a save that landed in between.
+        """
         invoice = await self.adapter.get(item_id)
         if invoice is None or invoice.status != InvoiceStatus.SENT:
             raise HTTPException(status_code=409, detail="Only Sent invoices can be marked paid")
-        await self.adapter.update(item_id, {"status": InvoiceStatus.PAID})
+        try:
+            await self.adapter.update(
+                item_id, {"status": InvoiceStatus.PAID}, expected_version=invoice.version
+            )
+        except StaleRecordError as exc:
+            raise HTTPException(
+                status_code=409, detail="The invoice was changed by someone else; try again"
+            ) from exc
 
 
 class InvoiceItemAdmin(ModelAdmin):
