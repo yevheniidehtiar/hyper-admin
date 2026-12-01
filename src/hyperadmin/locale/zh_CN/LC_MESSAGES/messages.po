@@ -2041,6 +2041,31 @@ msgstr "已成功创建"
 msgid "Item updated successfully"
 msgstr "已成功更新"
 
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export"
+msgstr "导出"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Excel (XLSX)"
+msgstr "Excel (XLSX)"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export this list"
+msgstr "导出此列表"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr "导出最多 %(cap)s 行。"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr "仅导出 %(total)s 行中的前 %(cap)s 行。"
+
 #~ msgid "Are you sure you want to delete this item?"
 #~ msgstr "确定要删除此项吗？"
 

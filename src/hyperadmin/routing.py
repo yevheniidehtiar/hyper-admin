@@ -198,6 +198,8 @@ def create_admin_router(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
                 "can_create": False,
                 "list_editable": [],
                 "inlines": [],
+                # The export pages by the primary key, which a composite key is not.
+                "export_formats": [],
             }
         )
         actions = []
@@ -251,6 +253,13 @@ def create_admin_router(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
             methods=["GET"],
             name=f"{model_name}-list",
         )
+        if options.export_formats:
+            router.add_api_route(
+                f"{prefix}/export",
+                view.export_view,
+                methods=["GET"],
+                name=f"{model_name}-export",
+            )
 
     if options.can_create:
         router.add_api_route(

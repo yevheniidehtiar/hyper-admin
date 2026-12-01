@@ -2121,6 +2121,9 @@ redis = [
 s3 = [
     { name = "boto3" },
 ]
+xlsx = [
+    { name = "openpyxl" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -2165,6 +2168,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.4.0" },
     { name = "nodeenv", marker = "extra == 'dev'", specifier = ">=1.11.0" },
     { name = "numpy", marker = "python_full_version >= '3.12' and extra == 'dev'", specifier = ">=2.4.3" },
+    { name = "openpyxl", marker = "extra == 'xlsx'", specifier = ">=3.1.2" },
     { name = "pillow", specifier = ">=12.2.0" },
     { name = "pip-audit", marker = "extra == 'dev'", specifier = ">=2.10.1" },
     { name = "pip-licenses", marker = "extra == 'dev'", specifier = ">=5.5.5" },
@@ -2199,7 +2203,7 @@ requires-dist = [
     { name = "websockets", marker = "extra == 'realtime'", specifier = ">=13.0" },
     { name = "zensical", marker = "extra == 'dev'", specifier = ">=0.0.69" },
 ]
-provides-extras = ["dev", "redis", "realtime", "s3", "oauth", "mysql", "loadtest"]
+provides-extras = ["dev", "redis", "realtime", "s3", "oauth", "xlsx", "mysql", "loadtest"]
 
 [package.metadata.requires-dev]
 dev = [

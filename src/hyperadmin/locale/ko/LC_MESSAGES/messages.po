@@ -2041,6 +2041,31 @@ msgstr "항목이 성공적으로 생성되었습니다"
 msgid "Item updated successfully"
 msgstr "항목이 성공적으로 업데이트되었습니다"
 
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export"
+msgstr "내보내기"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Excel (XLSX)"
+msgstr "Excel (XLSX)"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export this list"
+msgstr "이 목록 내보내기"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr "내보내기는 %(cap)s행에서 멈춥니다."
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr "%(total)s행 중 처음 %(cap)s행만 내보냅니다."
+
 #~ msgid "Are you sure you want to delete this item?"
 #~ msgstr "이 항목을 삭제하시겠습니까?"
 

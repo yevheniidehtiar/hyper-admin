@@ -1766,6 +1766,28 @@ msgstr ""
 msgid "Item updated successfully"
 msgstr ""
 
+#: src/hyperadmin/templates/components/export_menu.html
+msgid "Export"
+msgstr ""
+
+#: src/hyperadmin/templates/components/export_menu.html
+msgid "Excel (XLSX)"
+msgstr ""
+
+#: src/hyperadmin/templates/components/export_menu.html
+msgid "Export this list"
+msgstr ""
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr ""
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr ""
+
 #~ msgid "Are you sure you want to delete this item?"
 #~ msgstr ""
 

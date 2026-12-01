@@ -1,0 +1,56 @@
+{#- Export menu (st-io-01): downloads the current list as CSV, XLSX or JSON.
+
+    Rendered only for users who may export (``export`` in the list context). Each link
+    carries the list's querystring as rendered; search, sort and the filter sidebar swap
+    the table without reloading this header, so a click rebuilds the link from the
+    ``data-export-query`` the current <tbody> carries (components/table_body.html). The
+    note says when the list has more rows than one file holds (``export_max_rows``). -#}
+{%- from "components/_icons.html" import icon -%}
+
+{%- macro export_note(export) -%}
+{%- if export.total is none -%}
+{{ _("Exports stop at %(cap)s rows.", cap=export.max_rows|ha_number) }}
+{%- elif export.total > export.max_rows -%}
+{{ _("Only the first %(cap)s of %(total)s rows are exported.", cap=export.max_rows|ha_number, total=export.total|ha_number) }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro export_menu(export, model_name) -%}
+{%- set base = url_for(model_name|lower ~ '-export') -%}
+{%- set labels = {'csv': 'CSV', 'xlsx': _('Excel (XLSX)'), 'json': 'JSON'} -%}
+{%- set note = export_note(export) -%}
+<details class="ha-layer" data-testid="export-menu" data-export-url="{{ base }}">
+    <summary class="ha-btn" id="ha-menu-export-trigger">{{ icon('download') }}{{ _("Export") }}{{ icon('chevron-down', 'ha-icon--sm') }}</summary>
+    <div class="ha-popup ha-menu ha-popup--end" aria-label="{{ _('Export this list') }}" data-ha-align="end">
+        {%- for fmt in export.formats %}
+        <a class="ha-menu__item" href="{{ base }}?format={{ fmt }}{{ ('&' ~ export.query) if export.query }}"
+           data-export-format="{{ fmt }}" data-testid="export-{{ fmt }}" download>
+            {{- icon('file-text') -}}<span class="ha-menu__text"><span>{{ labels[fmt] }}</span></span>
+        </a>
+        {%- endfor %}
+        <p class="ha-menu__desc ha-export-note" data-testid="export-note" role="note"{% if not note %} hidden{% endif %}>{{ note }}</p>
+    </div>
+</details>
+<script>
+  (function (menu) {
+    if (!menu) return;
+    function current(name) {
+      var body = document.getElementById("model-list-body");
+      return body ? body.getAttribute(name) : null;
+    }
+    menu.addEventListener("click", function (evt) {
+      var link = evt.target.closest("[data-export-format]");
+      var query = current("data-export-query");
+      if (!link || query === null) return;
+      link.href = menu.dataset.exportUrl + "?format=" + link.dataset.exportFormat + (query ? "&" + query : "");
+    });
+    menu.addEventListener("toggle", function () {
+      var note = current("data-export-note");
+      var el = menu.querySelector("[data-testid=export-note]");
+      if (note === null || !el) return;
+      el.textContent = note;
+      el.hidden = !note;
+    });
+  })(document.currentScript && document.currentScript.previousElementSibling);
+</script>
+{%- endmacro -%}

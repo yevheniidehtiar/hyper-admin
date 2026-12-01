@@ -124,6 +124,11 @@ oauth = [
   "httpx-oauth>=0.15,<1.0",
   "cryptography>=44.0.1",  # Fernet: OAuth tokens encrypted at rest
 ]
+xlsx = [
+  # XLSX list export (exports/xlsx.py): write-only workbooks; without it the Export menu
+  # offers CSV and JSON only. Same floor as the hyperadmin-reports plugin.
+  "openpyxl>=3.1.2",
+]
 mysql = [
   # MySQL / MariaDB: aiomysql is the async driver for the app (`mysql+aiomysql://`), pymysql the
   # sync one `hyperadmin seed` maps it to. Exercised by examples/mysql/ and tests/mysql/.

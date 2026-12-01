@@ -31,6 +31,7 @@ from hyperadmin.filters.base import FilterBinding, FilterDef, FilterRenderContex
 from hyperadmin.filters.choice import MultiChoiceFilter
 from hyperadmin.filters.date import CurrentPeriodDefault
 from hyperadmin.filters.relation import MultiFKFilter
+from hyperadmin.views.dynamic.export_menu import ExportMenuMixin
 from hyperadmin.views.dynamic.helpers import (
     _LIST_FILTER_OPS,
     _MAX_LIST_PAGE,
@@ -70,6 +71,23 @@ def _follow_accessor(item: Any, path: str) -> Any:
     return value
 
 
+def _cell_value(item: Any, field: str, file_fields: set[str]) -> Any:
+    """The raw value of one list column: the display name, a file name or the attribute.
+
+    Shared by the list table and the list export, so both read a column the same way:
+    ``__str__`` is the record's display name, a file column its stored name, and a
+    related row its display name (never its default ``__str__``, which prints secrets).
+    """
+    if field == "__str__":
+        return get_display_name(item)
+    val = _follow_accessor(item, field)
+    if field in file_fields and val is not None:
+        return val.name if hasattr(val, "name") else str(val)
+    if isinstance(val, BaseModel):
+        return get_display_name(val)
+    return val
+
+
 #: The most rows one list page shows (``page_size`` and ``settings.items_per_page``).
 _MAX_PAGE_SIZE = 100
 
@@ -82,7 +100,7 @@ _NO_NEIGHBOURS: dict[str, Any] = {
 }
 
 
-class ListViewMixin(SavedViewsMixin):
+class ListViewMixin(ExportMenuMixin, SavedViewsMixin):
     """The list view: filters, query, HTMX body swap and pagination."""
 
     def _parse_list_filters(self, request: Request) -> ParsedFilters:
@@ -297,13 +315,7 @@ class ListViewMixin(SavedViewsMixin):
                 if field == "__str__":
                     row[field] = get_display_name(item)
                 else:
-                    val = _follow_accessor(item, field)
-                    if field in file_fields and val is not None:
-                        val = val.name if hasattr(val, "name") else str(val)
-                    elif isinstance(val, BaseModel):
-                        # A related row: never its default __str__ (prints secrets).
-                        val = get_display_name(val)
-                    row[field] = preview_structured(val)
+                    row[field] = preview_structured(_cell_value(item, field, file_fields))
             row["_pk"] = self.pk.value_of(item)
             # The record's name for row-control labels ("Delete ORD-1042").
             row["_label"] = get_display_name(item, pk_attr=self.pk.attr)
@@ -441,6 +453,22 @@ class ListViewMixin(SavedViewsMixin):
             "prev_cursor": result.prev_cursor,
         }
 
+    def _list_order(self, sort_by: str | None, sort_direction: str) -> tuple[str, str, str]:
+        """``(sort_by, sort_direction, order_by)`` for the adapter, from the querystring.
+
+        ``sort_by`` is whitelisted against the sortable displayed columns: an unknown or
+        sensitive value falls back to the default sort. ``order_by`` carries a ``-``
+        prefix for a descending sort.
+        """
+        if sort_by and sort_by not in self._sortable_fields():
+            logger.debug("Ignoring sort on non-sortable field %r", sort_by)
+            sort_by = ""
+            sort_direction = "asc"
+        if not sort_by:
+            sort_by = self._default_sort_field()
+        order_by = f"-{sort_by}" if sort_direction == "desc" else sort_by
+        return sort_by, sort_direction, order_by
+
     @_request_scoped
     async def list_view(
         self,
@@ -484,17 +512,7 @@ class ListViewMixin(SavedViewsMixin):
             target = f"{self._list_path(request)}?{filters.pushed_query}"
             return RedirectResponse(url=target, status_code=302, headers={"HX-Push-Url": target})
 
-        # sort_by is whitelisted against the sortable displayed columns. An
-        # unknown or sensitive value falls back to the default sort.
-        if sort_by and sort_by not in self._sortable_fields():
-            logger.debug("Ignoring sort on non-sortable field %r", sort_by)
-            sort_by = ""
-            sort_direction = "asc"
-        if not sort_by:
-            sort_by = self._default_sort_field()
-
-        # Format order_by for adapter (use negative prefix for descending)
-        order_by = f"-{sort_by}" if sort_direction == "desc" else sort_by
+        sort_by, sort_direction, order_by = self._list_order(sort_by, sort_direction)
         page = min(page, _MAX_LIST_PAGE)
         if page_size is None:
             page_size = min(self.default_page_size, _MAX_PAGE_SIZE)
@@ -601,6 +619,7 @@ class ListViewMixin(SavedViewsMixin):
             "list_editable": list(self.options.list_editable or []),
             "list_error": list_error,
             "bulk_actions": [a for a in self.actions if a.bulk],
+            "export": await self._export_menu(request, pagination),
         }
 
         template_name, headers = self._list_template(request, filters)

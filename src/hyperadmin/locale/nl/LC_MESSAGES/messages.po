@@ -2092,6 +2092,31 @@ msgstr "Item succesvol aangemaakt"
 msgid "Item updated successfully"
 msgstr "Item succesvol bijgewerkt"
 
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export"
+msgstr "Exporteren"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Excel (XLSX)"
+msgstr "Excel (XLSX)"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export this list"
+msgstr "Deze lijst exporteren"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr "Exports stoppen bij %(cap)s rijen."
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr "Alleen de eerste %(cap)s van %(total)s rijen worden geëxporteerd."
+
 #~ msgid "Are you sure you want to delete this item?"
 #~ msgstr "Weet je zeker dat je dit item wilt verwijderen?"
 

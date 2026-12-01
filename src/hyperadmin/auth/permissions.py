@@ -31,7 +31,9 @@ if TYPE_CHECKING:
 
     from hyperadmin.core.adapters import AsyncSessionLike, SessionFactory
 
-_ACTIONS = ("view", "add", "change", "delete")
+#: Model actions every registered model gets a codename for. ``export`` (st-io-01) is
+#: granted to no one by default: only superusers export until a group or user gets it.
+_ACTIONS = ("view", "add", "change", "delete", "export")
 
 #: Key in the user instance's SQLAlchemy ``InstanceState.info`` holding its resolved set.
 _RESOLVED_KEY = "hyperadmin_permissions"
@@ -63,13 +65,13 @@ def forget_user_permissions(user: Any) -> None:
 
 
 def generate_default_permissions(model_name: str) -> list[tuple[str, str]]:
-    """Return the 4 default (codename, human_name) tuples for a model."""
+    """Return the default (codename, human_name) tuples for a model, one per ``_ACTIONS``."""
     name = model_name.lower()
     return [(f"{action}_{name}", f"Can {action} {name}") for action in _ACTIONS]
 
 
 def generate_admin_permissions(model_name: str, admin_class: Any) -> list[tuple[str, str]]:
-    """Return the (codename, human_name) tuples a ``ModelAdmin`` adds to the four defaults.
+    """Return the (codename, human_name) tuples a ``ModelAdmin`` adds to the defaults.
 
     In order, without duplicates:
 

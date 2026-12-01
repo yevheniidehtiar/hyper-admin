@@ -2104,6 +2104,31 @@ msgstr "Element został utworzony"
 msgid "Item updated successfully"
 msgstr "Element został zaktualizowany"
 
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export"
+msgstr "Eksportuj"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Excel (XLSX)"
+msgstr "Excel (XLSX)"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export this list"
+msgstr "Eksportuj tę listę"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr "Eksport kończy się na %(cap)s wierszach."
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr "Eksportowanych jest tylko pierwszych %(cap)s z %(total)s wierszy."
+
 #~ msgid "Are you sure you want to delete this item?"
 #~ msgstr "Czy na pewno chcesz usunąć ten element?"
 

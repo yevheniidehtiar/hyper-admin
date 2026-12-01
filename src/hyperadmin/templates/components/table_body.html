@@ -20,7 +20,9 @@
 {%- from "components/tooltip.html" import tip -%}
 {%- from "components/pill.html" import pill -%}
 {%- import "components/_row_access.html" as rows with context -%}
-<tbody id="model-list-body" class="ha-table-body" data-testid="list-body">
+{%- from "components/export_menu.html" import export_note with context -%}
+<tbody id="model-list-body" class="ha-table-body" data-testid="list-body"
+       {%- if export %} data-export-query="{{ export.query }}" data-export-note="{{ export_note(export)|trim }}"{% endif %}>
     {%- for item in items -%}
     {%- set item_pk = item|ha_pk(pk_attr|default('id')) -%}
     {%- set item_label = item._label if item._label is defined else item_pk -%}

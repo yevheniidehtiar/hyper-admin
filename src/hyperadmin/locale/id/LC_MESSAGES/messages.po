@@ -2063,6 +2063,31 @@ msgstr "Item berhasil dibuat"
 msgid "Item updated successfully"
 msgstr "Item berhasil diperbarui"
 
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export"
+msgstr "Ekspor"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Excel (XLSX)"
+msgstr "Excel (XLSX)"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export this list"
+msgstr "Ekspor daftar ini"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr "Ekspor berhenti di %(cap)s baris."
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr "Hanya %(cap)s dari %(total)s baris pertama yang diekspor."
+
 #~ msgid "Are you sure you want to delete this item?"
 #~ msgstr "Anda yakin ingin menghapus item ini?"
 

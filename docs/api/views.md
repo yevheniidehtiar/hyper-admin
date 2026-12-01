@@ -71,6 +71,9 @@ option goes in `AdminOptions`, and explicit `options=` always wins.
 | `auto_select_related` | Whether list columns naming a relation (`"category"`, `"category.name"`) load it (default `True`). `False` loads only `list_select_related` |
 | `detail_select_related` | Relations the detail page loads (default `None`: all; `[]`: none) |
 | `preload_threshold` | Related-table row count (estimated) from which a foreign-key widget becomes a lazy autocomplete instead of embedding every option (default `500`; `None` always preloads) |
+| `export_fields` | Columns of a list export (default `None`: the list's own columns). Sensitive fields are always left out. See [Import and export](../guides/import-export.md#export) |
+| `export_formats` | Formats the list's Export menu offers, in order (default `["csv", "xlsx", "json"]`; `[]` turns export off). `"xlsx"` needs the `xlsx` extra |
+| `export_max_rows` | The most rows one export file holds (default `100000`). A longer list is cut there, and the Export menu says so |
 
 The large-table options are explained, with measurements, in
 [Large Tables & Performance](../guides/performance.md).

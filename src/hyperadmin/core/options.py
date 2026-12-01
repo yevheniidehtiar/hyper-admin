@@ -338,6 +338,27 @@ class AdminOptions(BaseModel):
     inside ``get_queryset``. A model without search fields is never queried.
     """
 
+    export_fields: list[str] | None = None
+    """Columns of a list export (the Export menu on the list page).
+
+    ``None`` (default) exports the list's own columns. Sensitive fields are always
+    left out, here and in dotted paths (``"customer.password_hash"``). Exporting
+    needs the ``export_<model>`` permission, which only superusers hold until it
+    is granted.
+    """
+    export_formats: list[Literal["csv", "xlsx", "json"]] = ["csv", "xlsx", "json"]
+    """Formats the Export menu offers, in order. ``[]`` turns exporting off.
+
+    ``"xlsx"`` is offered only when ``openpyxl`` is installed
+    (``pip install hyper-admin[xlsx]``).
+    """
+    export_max_rows: int = Field(default=100_000, ge=1)
+    """The most rows one export file holds (default 100000).
+
+    A longer list is cut at this many rows, and the Export menu says so. The
+    export streams in batches, so the cap bounds the download, not memory.
+    """
+
     @field_validator("list_filter")
     @classmethod
     def _filter_entries(cls, entries: Sequence[Any] | None) -> Sequence[Any] | None:

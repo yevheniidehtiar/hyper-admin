@@ -44,6 +44,10 @@ do one of these:
   have escaped.
 - Write, read or list outside the storage root through the file storage backends.
 - Expose or let someone forge a session, CSRF token or `secret_key`.
+- Export a list's rows without `view_<model>` and `export_<model>`, or export rows that
+  `get_queryset` or the `object_permission_checker` keeps from the user, or a sensitive field.
+- Put a cell in an exported CSV or XLSX file that a spreadsheet runs as a formula: text cells that
+  start with `=`, `+`, `-`, `@`, a tab or a carriage return are written with a leading `'`.
 
 ## What you are responsible for
 
@@ -64,6 +68,11 @@ do one of these:
   untrusted. Files the admin serves itself get `X-Content-Type-Options: nosniff`,
   `Content-Security-Policy: sandbox` and attachment disposition; if you expose the storage
   directory or bucket some other way, those headers are yours to set.
+- **Exports.** `export_<model>` is granted to no one by default; whoever you grant it to can
+  download every row they can view, up to `export_max_rows` per file. `get_queryset` is the
+  admin's row-level security, so a scoping rule that lives elsewhere (a query parameter, a
+  template) does not apply to the file. JSON exports are not neutralised against formulas: if you
+  load them into a spreadsheet, that import is yours to make safe.
 - **Permissions you define.** The admin enforces the permissions you configure. Granting a role
   too much is a configuration choice, not a bug.
 - **Dependencies and the database.** Keep them patched, and give the database account only the
@@ -75,6 +84,7 @@ do one of these:
 |---|---|
 | The admin works with no login | No auth backend is configured. Open is the default and is documented. |
 | A logged-in superuser can read or change any record | That is what the role is for. |
+| An exported cell starts with `'` | That is the formula-injection guard: text that a spreadsheet would run is prefixed so it shows as text. |
 | Large uploads or request bodies use a lot of memory | Size limits are optional and set by you, in the server or in `max_size`. |
 | Many login attempts are not blocked | Rate limiting is off by default. Turn it on, and use a shared limiter with several workers. |
 | CSRF succeeds against an admin under host-managed auth with `csrf_mode="auto"` | The admin cannot see that auth. Set `csrf_mode="enforce"`. |

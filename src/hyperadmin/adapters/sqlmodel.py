@@ -1,6 +1,6 @@
 import builtins
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
 
@@ -254,15 +254,8 @@ class SQLModelAdapter(BaseAdapter):
         sort_column = cast("Mapper[Any]", self.inspector).columns.get(sort_attr)
         reason = self._keyset_blocker(sort_attr, sort_column)
         async with self._session() as session:
-            if reason is None and sort_column is not None and sort_column.nullable:
-                pk_col = getattr(self.model, self.pk.attr)
-                null_probe = (
-                    scoped.with_only_columns(pk_col)
-                    .where(getattr(self.model, sort_attr).is_(None))
-                    .limit(1)
-                )
-                if (await session.execute(null_probe)).first() is not None:
-                    reason = f"sort column {sort_attr!r} holds NULLs"
+            if reason is None:
+                reason = await self._null_sort_blocker(session, scoped, sort_attr, sort_column)
             if reason is not None:
                 warnings.warn(
                     f"{type(self).__name__}: cannot page {self.model.__name__} by keyset "
@@ -303,6 +296,86 @@ class SQLModelAdapter(BaseAdapter):
         if sort_column is None:
             return f"{sort_attr!r} is not a mapped column"
         return None
+
+    async def _null_sort_blocker(
+        self, session: Any, scoped: Any, sort_attr: str, sort_column: Any
+    ) -> str | None:
+        """Return why keyset paging fails on the rows themselves: a NULL in the sort column."""
+        if not sort_column.nullable:
+            return None
+        pk_col = getattr(self.model, self.pk.attr)
+        null_probe = (
+            scoped.with_only_columns(pk_col)
+            .where(getattr(self.model, sort_attr).is_(None))
+            .limit(1)
+        )
+        if (await session.execute(null_probe)).first() is not None:
+            return f"sort column {sort_attr!r} holds NULLs"
+        return None
+
+    async def iter_batches(
+        self,
+        *,
+        search: str | None = None,
+        filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None,
+        order_by: str | None = None,
+        search_fields: builtins.list[str] | None = None,
+        load_relations: builtins.list[str] | None = None,
+        batch_size: int = 500,
+        limit: int | None = None,
+    ) -> AsyncIterator[builtins.list[Any]]:
+        """Yield the list's rows in keyset batches: ``WHERE (sort_col, pk) > last row``.
+
+        Every batch costs the same however deep it is, and each one opens and closes
+        its own session, so no connection is held between batches. The rows and
+        their order are those of :meth:`list`, with the primary key breaking ties. A
+        sort that keyset cannot page (see :meth:`list_paginated`) falls back to
+        :meth:`BaseAdapter.iter_batches`, without a warning: no user picked a mode.
+        """
+        descending = (order_by or "").startswith("-")
+        sort_attr = (order_by or "").lstrip("-") or self.pk.attr
+        scoped = self._scoped_query(
+            self._resolve_queryset_filters(), filters, search, search_fields
+        )
+        sort_column = cast("Mapper[Any]", self.inspector).columns.get(sort_attr)
+        reason = self._keyset_blocker(sort_attr, sort_column)
+        if reason is None:
+            async with self._session() as session:
+                reason = await self._null_sort_blocker(session, scoped, sort_attr, sort_column)
+        if reason is not None:
+            async for batch in super().iter_batches(
+                search=search,
+                filters=filters,
+                order_by=order_by,
+                search_fields=search_fields,
+                load_relations=load_relations,
+                batch_size=batch_size,
+                limit=limit,
+            ):
+                yield batch
+            return
+        cursor: Cursor | None = None
+        remaining = limit
+        while remaining is None or remaining > 0:
+            async with self._session() as session:
+                page = await self._keyset_page(
+                    session,
+                    scoped,
+                    sort_attr=sort_attr,
+                    descending=descending,
+                    cursor=cursor,
+                    page_size=batch_size,
+                    load_relations=load_relations,
+                )
+            items = page.items
+            if remaining is not None:
+                items = items[:remaining]
+                remaining -= len(items)
+            if items:
+                yield items
+            if page.next_cursor is None:
+                return
+            cursor = decode_cursor(page.next_cursor)
 
     async def _keyset_page(
         self,

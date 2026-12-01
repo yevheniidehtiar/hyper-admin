@@ -82,6 +82,7 @@ class TestGenerateDefaultPermissions:
             ("add_order", "Can add order"),
             ("change_order", "Can change order"),
             ("delete_order", "Can delete order"),
+            ("export_order", "Can export order"),
         ]
 
     def test_generate_default_permissions_lowercases(self):
@@ -106,7 +107,13 @@ class TestPermissionSyncService:
         async with AsyncSession(async_engine) as session:
             perms = (await session.execute(select(Permission))).scalars().all()
             codenames = {p.codename for p in perms}
-            assert codenames == {"view_user", "add_user", "change_user", "delete_user"}
+            assert codenames == {
+                "view_user",
+                "add_user",
+                "change_user",
+                "delete_user",
+                "export_user",
+            }
 
     @pytest.mark.anyio
     async def test_sync_is_idempotent(self, sync_service, async_engine):
@@ -121,7 +128,7 @@ class TestPermissionSyncService:
 
         async with AsyncSession(async_engine) as session:
             perms = (await session.execute(select(Permission))).scalars().all()
-            assert len(perms) == 4
+            assert len(perms) == 5
 
     @pytest.mark.anyio
     async def test_sync_custom_permissions(self, sync_service, async_engine):
@@ -141,7 +148,7 @@ class TestPermissionSyncService:
             codenames = {p.codename for p in perms}
             assert "export_order" in codenames
             assert "approve_order" in codenames
-            # Also has 4 default + 2 custom = 6
+            # 5 defaults (export_order among them, declared again) + 1 custom = 6
             assert len(perms) == 6
 
 

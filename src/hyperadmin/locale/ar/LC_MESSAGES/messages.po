@@ -2131,6 +2131,31 @@ msgstr "تم إنشاء العنصر بنجاح"
 msgid "Item updated successfully"
 msgstr "تم تحديث العنصر بنجاح"
 
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export"
+msgstr "تصدير"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Excel (XLSX)"
+msgstr "Excel (XLSX)"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export this list"
+msgstr "تصدير هذه القائمة"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr "يتوقف التصدير عند %(cap)s صف."
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr "يتم تصدير أول %(cap)s صف فقط من أصل %(total)s."
+
 #~ msgid "Are you sure you want to delete this item?"
 #~ msgstr "هل أنت متأكد من حذف هذا العنصر؟"
 

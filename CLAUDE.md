@@ -108,6 +108,7 @@ E2E tests use Playwright's accessibility-first locators. Query priority (highest
 | Keyboard shortcuts `<dialog>` (`?`) | `shortcuts-overlay` |
 | Shortcuts overlay "Single-key shortcuts" switch | `shortcuts-toggle` |
 | Create New link | `create-link` |
+| List Export menu / its per-format download links / its row-cap note | `export-menu` / `export-csv`, `export-xlsx`, `export-json` / `export-note` |
 | Form (create/update) | `model-form` |
 | Sticky form actions bar (create/update) | `form-actions` |
 | Field error list | `{field_name}-errors` |
