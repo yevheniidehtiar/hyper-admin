@@ -38,7 +38,7 @@ same filters where the tool has them, and the page size from the method document
 ## Files to Change
 
 - **New:** `benchmarks/admin-comparison/apps/hyperadmin_app.py`, `sqladmin_app.py`, `starlette_admin_app.py`,
-  `fastadmin_app.py`, `amis_admin_app.py` (and `django_app/`, `flask_admin_app.py` if st-bench-01 adds them)
+  `fastadmin_app.py` (and `django_app/`, `flask_admin_app.py` if st-bench-01 adds them)
 - **New:** `benchmarks/admin-comparison/apps/CONFIG.md` (every non-default setting and why, with the doc link)
 - **New:** one pinned requirements file per contender
 

@@ -24,7 +24,7 @@ counts as a fair configuration. Everything after this story follows from it, and
 
 ## Decisions to record
 
-- **Contenders.** SQLAlchemy lane: SQLAdmin, Starlette-Admin, FastAdmin, FastAPI Amis Admin, HyperAdmin. Open: add
+- **Contenders.** SQLAlchemy lane: SQLAdmin, Starlette-Admin, FastAdmin, HyperAdmin (FastAPI Amis Admin is excluded by the owner's decision of 2026-12-01). Open: add
   **Django admin** and **Flask-Admin** as baselines (the tools most users migrate from). Second lane: FastAPI Admin
   and Piccolo Admin on the same table definitions in their own ORM.
 - **Functions measured**, the same list for every tool that can do it: sign in; list first page; list deep page

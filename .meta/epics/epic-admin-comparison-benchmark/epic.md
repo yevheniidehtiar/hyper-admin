@@ -35,7 +35,7 @@ measurement yet).
   machine, one uvicorn worker each, the same page size, the same Locust scenario.
 - **Each tool configured the way its own docs recommend**, with the indexes its docs recommend, and the exact
   configuration published. No tool is run with a setting that is known to be slow when a documented fast one exists.
-- **Pinned versions** (SQLAdmin 0.32.0, Starlette-Admin 1.0.4, FastAdmin 0.10.0, FastAPI Amis Admin 0.7.3 at the
+- **Pinned versions** (SQLAdmin 0.32.0, Starlette-Admin 1.0.4, FastAdmin 0.10.0 at the
   time of writing) and the date of the run in the table.
 - **Idle host only.** Reuse the idle gate in `scripts/loadtest_scale.py` (load average, CPU idle, held for a while).
 - **Report everything, including where HyperAdmin loses**, and every error or timeout a tool produced.
@@ -53,6 +53,7 @@ measurement yet).
 
 ## Not in this epic
 
+- **FastAPI Amis Admin** is excluded from the comparison by the owner's decision (2026-12-01).
 - Django admin and Flask-Admin as baselines: the question is open (see st-bench-01). They are the tools most readers
   come from, so they are probably worth including.
 - FastAPI Admin (Tortoise only) and Piccolo Admin (Piccolo only) cannot use SQLAlchemy models. They join through the
