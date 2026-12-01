@@ -1,13 +1,13 @@
 """Permission-matrix HyperAdmin app for E2E testing (``docs/specs/permission-matrix-ui.md``).
 
 Started by the ``matrix_base_url`` fixture in ``tests/e2e/test_permissions_matrix.py``.
-Registers ``Order`` (with an extra ``export_order`` permission, so the grid has a
+Registers ``Order`` (with an extra ``approve_order`` permission, so the grid has a
 column that does not apply to every model), ``Invoice`` and ``Product``.
 
 Users (password ``secret123``):
 
 * ``alice`` — superuser.
-* ``editor`` — holds ``change_groups_permissions`` plus view/add/change/export
+* ``editor`` — holds ``change_groups_permissions`` plus view/add/change/approve
   Order and view Invoice; not ``delete_order`` and not ``add_invoice``, so a
   save that grants either is rejected (403).
 * ``viewer`` — a member of ``Viewers`` only: sees the matrix link neither in the
@@ -57,7 +57,7 @@ EDITOR_PERMISSIONS = (
     "view_order",
     "add_order",
     "change_order",
-    "export_order",
+    "approve_order",
     "view_invoice",
 )
 GROUPS: dict[str, tuple[str, ...]] = {
@@ -94,7 +94,7 @@ class Product(SQLModel, table=True):
 
 
 class OrderAdmin(ModelAdmin):
-    permissions = [("export_order", "Can export order")]
+    permissions = [("approve_order", "Can approve order")]
 
 
 async def _seed() -> None:

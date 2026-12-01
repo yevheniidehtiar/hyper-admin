@@ -2076,6 +2076,31 @@ msgstr "Öğe başarıyla oluşturuldu"
 msgid "Item updated successfully"
 msgstr "Öğe başarıyla güncellendi"
 
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export"
+msgstr "Dışa aktar"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Excel (XLSX)"
+msgstr "Excel (XLSX)"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export this list"
+msgstr "Bu listeyi dışa aktar"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr "Dışa aktarmalar %(cap)s satırda durur."
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr "%(total)s satırın yalnızca ilk %(cap)s satırı dışa aktarılır."
+
 #~ msgid "Are you sure you want to delete this item?"
 #~ msgstr "Bu öğeyi silmek istediğinizden emin misiniz?"
 

@@ -369,11 +369,14 @@ class DynamicModelViewBase:
             raise HTTPException(status_code=404, detail="Item not found")
         return item
 
-    def _list_load_kwargs(self) -> dict[str, Any]:
-        """``load_relations`` for ``adapter.list()``, empty when no relation needs loading."""
+    def _list_load_kwargs(self, columns: list[str] | None = None) -> dict[str, Any]:
+        """``load_relations`` for ``adapter.list()``, empty when no relation needs loading.
+
+        ``columns`` defaults to the list's ``column_list``; the export passes its own.
+        """
         relations = resolve_list_relations(
             getattr(self.options, "list_select_related", None),
-            self.column_list,
+            self.column_list if columns is None else columns,
             self._relation_targets().keys(),
             auto=getattr(self.options, "auto_select_related", True),
         )

@@ -1,16 +1,21 @@
 {%- extends "base.html" -%}
 {%- from "components/_icons.html" import icon -%}
+{%- from "components/export_menu.html" import export_menu with context -%}
 
 {%- block title -%}{% trans plural=verbose_name_plural|default(model_name) %}{{ plural }} | HyperAdmin{% endtrans %}{%- endblock -%}
 
 {%- block content -%}
     <div class="ha-page-header" data-testid="page-header">
         <h1 class="ha-page-title">{{ verbose_name_plural|default(model_name) }}</h1>
-        {%- if can_create is not defined or can_create -%}
+        {%- set show_create = can_create is not defined or can_create -%}
+        {%- if show_create or export -%}
         <div class="ha-page-header-actions ha-list-toolbar">
+            {%- if export %}{{ export_menu(export, model_name) }}{% endif -%}
+            {%- if show_create %}
             <a href="{{- url_for(model_name|lower ~ '-create-form') -}}" class="ha-btn ha-btn-primary ha-page-header-action-primary" data-testid="create-link">
                 {{ icon('plus') }}{% trans name=verbose_name_lower|default(model_name) %}Create {{ name }}{% endtrans %}
             </a>
+            {%- endif %}
         </div>
         {%- endif -%}
     </div>

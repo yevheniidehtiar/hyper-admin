@@ -2055,6 +2055,31 @@ msgstr "Đã tạo mục thành công"
 msgid "Item updated successfully"
 msgstr "Đã cập nhật mục thành công"
 
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export"
+msgstr "Xuất"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Excel (XLSX)"
+msgstr "Excel (XLSX)"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy
+msgid "Export this list"
+msgstr "Xuất danh sách này"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr "Bản xuất dừng ở %(cap)s dòng."
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, fuzzy, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr "Chỉ %(cap)s trong số %(total)s dòng đầu tiên được xuất."
+
 #~ msgid "Are you sure you want to delete this item?"
 #~ msgstr "Bạn có chắc chắn muốn xoá mục này?"
 

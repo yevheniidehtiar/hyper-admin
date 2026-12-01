@@ -10,6 +10,16 @@ they bumped the minor version.
 
 ## [Unreleased]
 
+### Added
+
+- An **Export** menu on the list page downloads the list as it is shown (search, filters, sort,
+  `get_queryset` scoping) as CSV, JSON or, with the new `xlsx` extra, XLSX. It needs the new
+  `export_<model>` permission, which only superusers hold until it is granted. Rows stream in
+  keyset batches, files stop at `AdminOptions.export_max_rows` (default 100000), sensitive fields
+  are never written, and spreadsheet formula cells are neutralised. Configure it with
+  `export_fields`, `export_formats` and `export_max_rows`; see
+  [Import and export](docs/guides/import-export.md#export).
+
 ### Documentation
 
 - Added a [threat model](docs/security.md): what counts as a vulnerability in HyperAdmin, what it

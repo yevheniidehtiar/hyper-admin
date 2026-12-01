@@ -31,7 +31,7 @@ pytestmark = pytest.mark.anyio
 
 
 class OrderAdmin:
-    permissions: list[tuple[str, str]] = [("export_order", "Can export order")]
+    permissions: list[tuple[str, str]] = [("approve_order", "Can approve order")]
 
 
 class InvoiceAdmin:
@@ -117,17 +117,34 @@ class TestLoadGrid:
         assert grid.group_id == editors
         assert grid.group_name == "Editors"
         assert grid.version == 0
-        assert grid.actions == (*DEFAULT_ACTIONS, "export_order")
+        assert grid.actions == (*DEFAULT_ACTIONS, "approve_order")
         assert [row.model for row in grid.rows] == ["order", "invoice"]
         order, invoice = grid.rows
-        assert set(order.cells) == {"view", "add", "change", "delete", "export_order"}
-        assert set(invoice.cells) == {"view", "add", "change", "delete"}
+        assert set(order.cells) == {"view", "add", "change", "delete", "export", "approve_order"}
+        assert set(invoice.cells) == {"view", "add", "change", "delete", "export"}
         assert order.cells["view"] == MatrixCell(codename="view_order", granted=True)
         assert order.cells["change"] == MatrixCell(codename="change_order", granted=True)
         assert order.cells["add"] == MatrixCell(codename="add_order", granted=False)
-        assert order.cells["export_order"] == MatrixCell(codename="export_order", granted=False)
+        assert order.cells["approve_order"] == MatrixCell(codename="approve_order", granted=False)
+        assert order.cells["export"] == MatrixCell(codename="export_order", granted=False)
         assert invoice.cells["view"].granted is True
         assert invoice.cells["delete"].granted is False
+
+    async def test_a_declared_export_codename_is_not_a_second_column(self, service, editors):
+        """
+        Scenario: a ModelAdmin that still declares export_<model> gets one Export column
+          Given OrderAdmin.permissions lists ("export_order", ...), now a default codename
+          When  load_grid runs
+          Then  export_order is the "export" cell only, with no extra "export_order" column
+        """
+
+        class LegacyOrderAdmin:
+            permissions: list[tuple[str, str]] = [("export_order", "Can export order")]
+
+        grid = await service.load_grid(editors, [("order", LegacyOrderAdmin)])
+
+        assert grid.actions == DEFAULT_ACTIONS
+        assert grid.rows[0].cells["export"] == MatrixCell(codename="export_order", granted=False)
 
     async def test_missing_group_raises(self, service, editors):
         """Scenario: load_grid for a deleted group raises GroupNotFoundError."""

@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from hyperadmin.core.adapters import AsyncSessionLike, SessionFactory
 
 #: Column order of the built-in CRUD actions; custom codenames follow them.
-DEFAULT_ACTIONS: tuple[str, ...] = ("view", "add", "change", "delete")
+DEFAULT_ACTIONS: tuple[str, ...] = ("view", "add", "change", "delete", "export")
 
 
 class ConflictError(Exception):
@@ -324,15 +324,18 @@ class PermissionMatrixService:
 
 
 def _row_codenames(model_name: str, admin_class: Any) -> dict[str, str]:
-    """``action -> codename`` for one model: the 4 defaults, then custom codenames."""
+    """``action -> codename`` for one model: the defaults, then custom codenames."""
     codenames = {
         action: codename
         for action, (codename, _name) in zip(
             DEFAULT_ACTIONS, generate_default_permissions(model_name), strict=True
         )
     }
+    defaults = set(codenames.values())
     for codename, _name in getattr(admin_class, "permissions", None) or []:
-        codenames.setdefault(codename, codename)
+        # A ModelAdmin written before ``export`` was a default may still declare it.
+        if codename not in defaults:
+            codenames.setdefault(codename, codename)
     return codenames
 
 

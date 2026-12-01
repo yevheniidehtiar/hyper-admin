@@ -85,6 +85,7 @@ def test_matrix_loads_with_current_grid_for_selected_group(
             re.compile("Change"),
             re.compile("Delete"),
             re.compile("Export"),
+            re.compile("Approve"),
             re.compile("Object rules"),
         ]
     )
@@ -96,9 +97,9 @@ def test_matrix_loads_with_current_grid_for_selected_group(
     expect(_cell(page, "product", "view_product")).not_to_be_checked()
     # And
     expect(
-        page.get_by_role("cell", name=re.compile("Export does not apply to invoices"))
+        page.get_by_role("cell", name=re.compile("Approve does not apply to invoices"))
     ).to_have_count(1)
-    expect(page.get_by_test_id("pmatrix-cell-invoice-export_invoice")).to_have_count(0)
+    expect(page.get_by_test_id("pmatrix-cell-invoice-approve_invoice")).to_have_count(0)
     # And
     expect(page.get_by_test_id(SIDEBAR_LINK)).to_have_attribute("aria-current", "page")
 

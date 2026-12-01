@@ -17,6 +17,6 @@
 {%- for slug in models | default([]) if found.action == codename and codename.endswith('_' ~ slug) -%}
 {%- set found.action = codename[:(codename | length) - (slug | length) - 1] -%}
 {%- endfor -%}
-{%- set builtin = {'view': _('View'), 'add': _('Add'), 'change': _('Change'), 'delete': _('Delete')} -%}
+{%- set builtin = {'view': _('View'), 'add': _('Add'), 'change': _('Change'), 'delete': _('Delete'), 'export': _('Export')} -%}
 {{- builtin.get(found.action) or (found.action | replace('_', ' ') | capitalize) -}}
 {%- endmacro -%}

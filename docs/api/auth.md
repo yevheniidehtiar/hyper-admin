@@ -24,7 +24,8 @@ admin = Admin(
 
 ## Permission codenames
 
-The admin asks for `view_<model>`, `add_<model>`, `change_<model>`, `delete_<model>` and, for a
+The admin asks for `view_<model>`, `add_<model>`, `change_<model>`, `delete_<model>`,
+`export_<model>` (the list's Export menu, see [Import and export](../guides/import-export.md)) and, for a
 custom action, `action_<name>_<model>` (for example `action_archive_order`). `<model>` is the
 lowercased model class name, so two models with an action of the same name have separate
 permissions.
@@ -33,13 +34,14 @@ A detail-page panel checks `view_<model>_panel_<slug>`, or the `permission=` it 
 
 At startup `PermissionSyncService` creates, for every registered model:
 
-- the four `view_`, `add_`, `change_` and `delete_` codenames;
+- the five `view_`, `add_`, `change_`, `delete_` and `export_` codenames;
 - one `action_<name>_<model>` codename per `@action` method of its `ModelAdmin`;
 - the codename of every detail panel (`AdminOptions.panels` and `@panel` methods);
 - the extra codenames listed in `ModelAdmin.permissions`.
 
 Existing rows are never changed or removed. Grant the new codenames to a group or a user like
-the four defaults.
+the defaults. `export_<model>` is granted to no one: until you grant it, only superusers can
+export a list.
 
 !!! note "Earlier docs said `action_<name>`"
     The model-level check has always been `action_<name>_<model>`; earlier versions of these
@@ -57,7 +59,7 @@ matrix shows them as extra columns of the model's row:
 ```python
 class OrderAdmin(ModelAdmin):
     permissions = [
-        ("export_order", "Can export orders"),
+        ("approve_order", "Can approve orders"),
         ("refund_order", "Can refund orders"),
     ]
 ```

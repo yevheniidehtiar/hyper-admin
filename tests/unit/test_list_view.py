@@ -446,8 +446,9 @@ async def test_an_editors_rows_target_the_edit_page(mock_templates, mock_request
 
     assert context["row_target"] == "update"
     assert context["user_can_delete"] is True
-    # The view gate, at most two row-access checks and the Create check, never one per row.
-    assert len(checker.calls) <= 4
+    # The view gate, at most two row-access checks, the Create check and the Export
+    # check, never one per row.
+    assert len(checker.calls) <= 5
     assert context["can_edit"] is True
 
 

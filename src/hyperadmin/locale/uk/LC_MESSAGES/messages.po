@@ -1863,6 +1863,28 @@ msgstr "Елемент успішно створено"
 msgid "Item updated successfully"
 msgstr "Елемент успішно оновлено"
 
+#: src/hyperadmin/templates/components/export_menu.html
+msgid "Export"
+msgstr "Експорт"
+
+#: src/hyperadmin/templates/components/export_menu.html
+msgid "Excel (XLSX)"
+msgstr "Excel (XLSX)"
+
+#: src/hyperadmin/templates/components/export_menu.html
+msgid "Export this list"
+msgstr "Експортувати цей список"
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, python-format
+msgid "Exports stop at %(cap)s rows."
+msgstr "Експорт обмежено %(cap)s рядками."
+
+#: src/hyperadmin/templates/components/export_menu.html
+#, python-format
+msgid "Only the first %(cap)s of %(total)s rows are exported."
+msgstr "Експортуються лише перші %(cap)s із %(total)s рядків."
+
 #~ msgid "This action will run on"
 #~ msgstr ""
 

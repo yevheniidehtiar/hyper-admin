@@ -5,7 +5,7 @@ import json
 import logging
 import warnings
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -699,6 +699,50 @@ class BaseAdapter(ABC):
             has_next=page * page_size < total,
             has_prev=page > 1,
         )
+
+    async def iter_batches(
+        self,
+        *,
+        search: str | None = None,
+        filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None,
+        order_by: str | None = None,
+        search_fields: builtins.list[str] | None = None,
+        load_relations: builtins.list[str] | None = None,
+        batch_size: int = 500,
+        limit: int | None = None,
+    ) -> AsyncIterator[builtins.list[Any]]:
+        """Yield every row of the list, ``batch_size`` rows at a time, at most ``limit`` in all.
+
+        The rows are those :meth:`list` returns for the same ``search``, ``filters``,
+        ``order_by`` and :meth:`get_queryset` scoping, in the same order, so an export
+        holds exactly what the list pages show. Only one batch is held in memory.
+
+        This default reads page after page through :meth:`list` (``OFFSET``), so
+        adapters written before it keep working; adapters that can page by keyset
+        override it (:class:`~hyperadmin.adapters.sqlmodel.SQLModelAdapter` does).
+        """
+        kwargs: dict[str, Any] = {"load_relations": load_relations} if load_relations else {}
+        remaining = limit
+        page = 1
+        while remaining is None or remaining > 0:
+            items, _total = await self.list(
+                page=page,
+                page_size=batch_size,
+                search=search,
+                filters=filters,
+                order_by=order_by,
+                search_fields=search_fields,
+                **kwargs,
+            )
+            full = len(items) == batch_size
+            if remaining is not None:
+                items = items[:remaining]
+                remaining -= len(items)
+            if items:
+                yield items
+            if not full:
+                return
+            page += 1
 
     @abstractmethod
     async def create(self, data: dict[str, Any]) -> Any:

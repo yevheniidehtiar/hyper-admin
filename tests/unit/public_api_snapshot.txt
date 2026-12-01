@@ -185,6 +185,7 @@ hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.get_related :: async def (self,
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.get_schema :: async def (self) -> dict[str, Any]
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.inline_child_pks :: async def (self, spec: InlineModelSpec, parent_pk: Any) -> set[Any]
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.invalidate_count_cache :: async def (self) -> None
+hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.iter_batches :: def (self, *, search: str | None = None, filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None, order_by: str | None = None, search_fields: builtins.list[str] | None = None, load_relations: builtins.list[str] | None = None, batch_size: int = 500, limit: int | None = None) -> AsyncIterator[builtins.list[Any]]
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.list :: async def (self, page: int = 1, page_size: int = 10, search: str | None = None, filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None, order_by: str | None = None, search_fields: list[str] | None = None, load_relations: list[str] | None = None) -> tuple[list[Any], int]
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.list_paginated :: async def (self, *, page: int = 1, page_size: int = 10, cursor: str | None = None, search: str | None = None, filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None, order_by: str | None = None, search_fields: builtins.list[str] | None = None, load_relations: builtins.list[str] | None = None) -> ListResult
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.model :: attr: Any
@@ -214,6 +215,7 @@ hyperadmin.adapters.sqlmodel.SQLModelAdapter.get_related :: async def (self, pk:
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.get_schema :: async def (self) -> dict[str, Any]
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.inline_child_pks :: async def (self, spec: InlineModelSpec, parent_pk: Any) -> set[Any]
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.invalidate_count_cache :: async def (self) -> None
+hyperadmin.adapters.sqlmodel.SQLModelAdapter.iter_batches :: def (self, *, search: str | None = None, filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None, order_by: str | None = None, search_fields: list[str] | None = None, load_relations: list[str] | None = None, batch_size: int = 500, limit: int | None = None) -> AsyncIterator[list[Any]]
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.list :: async def (self, page: int = 1, page_size: int = 10, search: str | None = None, filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None, order_by: str | None = None, search_fields: list[str] | None = None, load_relations: list[str] | None = None) -> tuple[list[Any], int]
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.list_paginated :: async def (self, *, page: int = 1, page_size: int = 10, cursor: str | None = None, search: str | None = None, filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None, order_by: str | None = None, search_fields: list[str] | None = None, load_relations: list[str] | None = None) -> ListResult
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.model :: attr: Any
@@ -315,6 +317,7 @@ hyperadmin.core.adapters.BaseAdapter.get_related :: async def (self, pk: Any, fi
 hyperadmin.core.adapters.BaseAdapter.get_schema :: async def (self) -> dict[str, Any]
 hyperadmin.core.adapters.BaseAdapter.inline_child_pks :: async def (self, spec: InlineModelSpec, parent_pk: Any) -> set[Any]
 hyperadmin.core.adapters.BaseAdapter.invalidate_count_cache :: async def (self) -> None
+hyperadmin.core.adapters.BaseAdapter.iter_batches :: def (self, *, search: str | None = None, filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None, order_by: str | None = None, search_fields: builtins.list[str] | None = None, load_relations: builtins.list[str] | None = None, batch_size: int = 500, limit: int | None = None) -> AsyncIterator[builtins.list[Any]]
 hyperadmin.core.adapters.BaseAdapter.list :: async def (self, page: int = 1, page_size: int = 10, search: str | None = None, filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None, order_by: str | None = None, search_fields: builtins.list[str] | None = None, load_relations: builtins.list[str] | None = None) -> tuple[builtins.list[Any], int]
 hyperadmin.core.adapters.BaseAdapter.list_paginated :: async def (self, *, page: int = 1, page_size: int = 10, cursor: str | None = None, search: str | None = None, filters: Mapping[str, Any] | Sequence[FilterCondition] | None = None, order_by: str | None = None, search_fields: builtins.list[str] | None = None, load_relations: builtins.list[str] | None = None) -> ListResult
 hyperadmin.core.adapters.BaseAdapter.model :: attr: Any
@@ -371,6 +374,9 @@ hyperadmin.core.options.AdminOptions.count_estimate_threshold :: field: int | No
 hyperadmin.core.options.AdminOptions.dependent_fields :: field: dict[str, str] = {}
 hyperadmin.core.options.AdminOptions.detail_select_related :: field: list[str] | None = None
 hyperadmin.core.options.AdminOptions.enforce_occ :: field: bool = False
+hyperadmin.core.options.AdminOptions.export_fields :: field: list[str] | None = None
+hyperadmin.core.options.AdminOptions.export_formats :: field: list[Literal['csv', 'xlsx', 'json']] = ['csv', 'xlsx', 'json']
+hyperadmin.core.options.AdminOptions.export_max_rows :: field: int = 100000
 hyperadmin.core.options.AdminOptions.fieldsets :: field: list[FieldsetSpec] = []
 hyperadmin.core.options.AdminOptions.filter_cache_ttl :: field: int = 60
 hyperadmin.core.options.AdminOptions.form_fields :: field: list[str] = []
@@ -580,7 +586,7 @@ hyperadmin.uploads.generate_thumbnail :: def (storage: Any, filename: str, max_s
 hyperadmin.uploads.prepare_image_upload :: def (upload: UploadFile, *, max_pixels: int = 89478485) -> ImageMetadata | None
 hyperadmin.uploads.storage.S3StorageBackend :: alias of hyperadmin.uploads.S3StorageBackend
 hyperadmin.uploads.validate_upload :: def (file: UploadFile, *, allowed_types: list[str] | None = None, max_size: int | None = None) -> None
-hyperadmin.views.dynamic.DynamicModelView :: class(ListViewMixin, DetailViewMixin, CreateViewMixin, UpdateViewMixin, ActionViewMixin, PaletteSearchMixin)
+hyperadmin.views.dynamic.DynamicModelView :: class(ExportViewMixin, ListViewMixin, DetailViewMixin, CreateViewMixin, UpdateViewMixin, ActionViewMixin, PaletteSearchMixin)
 hyperadmin.views.dynamic.DynamicModelView.choices_view :: async def (self, request: Request, field_name: str, q: str = '', limit: int = 50, offset: int = 0) -> Response
 hyperadmin.views.dynamic.DynamicModelView.confirm_bulk_action :: async def (self, request: Request, action_name: str) -> Response
 hyperadmin.views.dynamic.DynamicModelView.create_form_view :: async def (self, request: Request, values: dict | None = None, errors: dict | None = None, status_code: int = 200, inline_formsets: list[InlineFormset] | None = None) -> Response
@@ -590,6 +596,7 @@ hyperadmin.views.dynamic.DynamicModelView.delete_action :: async def (self, requ
 hyperadmin.views.dynamic.DynamicModelView.delete_file_view :: async def (self, request: Request, item_id: Any, field_name: str) -> Response
 hyperadmin.views.dynamic.DynamicModelView.detail_view :: async def (self, request: Request, item_id: Any) -> Response
 hyperadmin.views.dynamic.DynamicModelView.download_file_view :: async def (self, request: Request, item_id: Any, field_name: str, thumb: str | None = Query(None)) -> Response
+hyperadmin.views.dynamic.DynamicModelView.export_view :: async def (self, request: Request, fmt: str = Query(csv), search: str = Query(), sort_by: str = Query(None), sort_direction: str = Query(asc)) -> StreamingResponse
 hyperadmin.views.dynamic.DynamicModelView.inline_add_row_view :: async def (self, request: Request, inline_prefix: str, index: int = 0) -> Response
 hyperadmin.views.dynamic.DynamicModelView.inline_edit_form_view :: async def (self, request: Request, item_id: Any, field: str, cancel: int = Query(0)) -> Response
 hyperadmin.views.dynamic.DynamicModelView.inline_save_view :: async def (self, request: Request, item_id: Any, field: str) -> Response
