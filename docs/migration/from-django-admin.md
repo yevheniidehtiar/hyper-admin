@@ -151,7 +151,7 @@ class PostAdmin(admin.ModelAdmin):
 Install HyperAdmin:
 
 ```bash
-pip install hyper-admin==1.0.0
+pip install hyper-admin==1.0.1
 ```
 
 ### Step 2: rewrite the models

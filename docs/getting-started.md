@@ -13,17 +13,17 @@ The distribution is `hyper-admin`; the import name is `hyperadmin`.
 
 === "pip"
     ```bash
-    pip install hyper-admin==1.0.0
+    pip install hyper-admin==1.0.1
     ```
 
 === "uv"
     ```bash
-    uv add hyper-admin==1.0.0
+    uv add hyper-admin==1.0.1
     ```
 
 === "poetry"
     ```bash
-    poetry add hyper-admin==1.0.0
+    poetry add hyper-admin==1.0.1
     ```
 
 ## Quickstart

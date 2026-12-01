@@ -176,7 +176,7 @@ The app's own `login` view is left out.
 Install HyperAdmin:
 
 ```bash
-pip install hyper-admin==1.0.0
+pip install hyper-admin==1.0.1
 ```
 
 The Flask app and the new FastAPI app can run side by side on the same database while you
