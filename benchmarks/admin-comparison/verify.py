@@ -22,7 +22,18 @@ from typing import TYPE_CHECKING, Any
 from models import sku_for
 from seed import add_delete_pool
 from sqlalchemy import create_engine, text
-from tools import FUNCTIONS, Call, Context, Tool, Unsupported, date_window, deep_page, search_term
+from tools import (
+    FUNCTIONS,
+    Call,
+    Context,
+    Tool,
+    Unsupported,
+    date_window,
+    deep_page,
+    payload,
+    search_term,
+    target_id,
+)
 
 if TYPE_CHECKING:
     import requests
@@ -88,6 +99,16 @@ def page_problem(body: str, present: str, absent: str | None) -> str | None:
     return None
 
 
+def saved_problem(conn: Connection, values: dict[str, Any]) -> str | None:
+    """Why the database does not hold the price a save sent for its SKU, or ``None``."""
+    found = conn.execute(
+        text("SELECT price FROM product WHERE sku = :sku"), {"sku": values["sku"]}
+    ).scalar_one_or_none()
+    if found is None or f"{found:.2f}" != f"{float(values['price']):.2f}":
+        return f"the database does not hold the saved price of {values['sku']}"
+    return None
+
+
 class Checker:
     """Signs in to one running contender and checks each function once."""
 
@@ -107,6 +128,7 @@ class Checker:
             self.base + call.path,
             params=call.params or None,
             data=call.data,
+            json=call.json,
             allow_redirects=False,
             timeout=60,
         )
@@ -124,7 +146,20 @@ class Checker:
             return f"sign-in answered {resp.status_code}"
         return None
 
-    def check(self, function: str, seed: int = 7) -> str | None:  # noqa: PLR0911
+    def _send_all(self, plan: list[Call]) -> requests.Response | str:
+        """Send every request of ``plan``: the last response, or why one of them failed."""
+        for call in plan:
+            try:
+                resp = self._send(call)
+            except OSError as exc:  # requests' errors: the app dropped the connection
+                return f"{call.method} {call.path} got no answer ({type(exc).__name__})"
+            if resp.status_code not in call.ok:
+                return f"{call.method} {call.path} answered {resp.status_code}"
+            if call.reject and call.reject in resp.text:
+                return f"{call.method} {call.path} answered {call.reject!r}"
+        return resp
+
+    def check(self, function: str, seed: int = 7) -> str | None:
         """``None`` when ``function`` does what it says, else the reason it does not."""
         if function == "sign_in":
             return self.sign_in()
@@ -134,24 +169,15 @@ class Checker:
         plan = self.tool.plan(function, ctx)
         if isinstance(plan, Unsupported):
             return None
-        for call in plan:
-            resp = self._send(call)
-            if resp.status_code not in call.ok:
-                return f"{call.method} {call.path} answered {resp.status_code}"
-            if call.reject and call.reject in resp.text:
-                return f"{call.method} {call.path} answered {call.reject!r}"
+        resp = self._send_all(plan)
+        if isinstance(resp, str):
+            return resp
         last = plan[-1]
         with self.engine.connect() as conn:
             if function == "detail":
-                return page_problem(resp.text, sku_for(int(last.path.rsplit("/", 1)[1])), None)
+                return page_problem(resp.text, sku_for(target_id(last)), None)
             if function in {"edit_save", "create"}:
-                assert last.data is not None  # noqa: S101 - every write plan posts a form
-                found = conn.execute(
-                    text("SELECT price FROM product WHERE sku = :sku"), {"sku": last.data["sku"]}
-                ).scalar_one_or_none()
-                if found is None or f"{found:.2f}" != last.data["price"]:
-                    return f"the database does not hold the saved price of {last.data['sku']}"
-                return None
+                return saved_problem(conn, payload(last))
             if function == "delete":
                 gone = conn.execute(
                     text("SELECT count(*) FROM product WHERE id = :id"), {"id": ctx.delete_id}

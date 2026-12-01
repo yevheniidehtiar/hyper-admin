@@ -88,7 +88,7 @@ def test_every_contender_maps_every_function(key: str, function: str) -> None:
         assert plan.doc.startswith("https://")
     else:
         assert plan
-        assert all(call.method in {"GET", "POST", "PUT", "DELETE"} for call in plan)
+        assert all(call.method in {"GET", "POST", "PUT", "PATCH", "DELETE"} for call in plan)
         assert all(call.path.startswith("/admin/") for call in plan)
 
 
@@ -103,6 +103,14 @@ def test_every_contender_maps_every_function(key: str, function: str) -> None:
         ("sqladmin", "list_deep", {"page": "20001"}),
         ("sqladmin", "sort_indexed", {"sortBy": "sku", "sort": "desc"}),
         ("sqladmin", "sort_unindexed", {"sortBy": "price", "sort": "desc"}),
+        ("starlette_admin", "list_first", {}),
+        ("starlette_admin", "list_deep", {"page": "20001"}),
+        ("starlette_admin", "sort_indexed", {"sort": "sku__desc"}),
+        ("starlette_admin", "sort_unindexed", {"sort": "price__desc"}),
+        ("fastadmin", "list_first", {"offset": "0", "limit": "25"}),
+        ("fastadmin", "list_deep", {"offset": "500000", "limit": "25"}),
+        ("fastadmin", "sort_indexed", {"offset": "0", "limit": "25", "sort_by": "-sku"}),
+        ("fastadmin", "sort_unindexed", {"offset": "0", "limit": "25", "sort_by": "-price"}),
     ],
 )
 def test_list_functions_send_the_tool_query(
@@ -185,6 +193,100 @@ def test_writes_open_the_form_then_save_it() -> None:
     assert detail.path.startswith("/admin/product/details/")
 
 
+def test_starlette_admin_spells_search_filters_and_writes_its_own_way() -> None:
+    """
+    Scenario: Starlette-Admin gets the same search, date window and writes in its own URLs
+      Given Starlette-Admin and HyperAdmin with the same random draws
+      When  search, the date filter, detail, edit, create and delete are planned
+      Then  the search term and the inclusive week match HyperAdmin's, the item pages address
+            the product with ?pk=, the saves post the relation keys, and delete is the row
+            action
+    """
+    sta = tools.tool("starlette_admin")
+    ha = tools.tool("hyperadmin")
+
+    (search,) = sta.plan("search", _ctx())  # type: ignore[misc]
+    (ha_search,) = ha.plan("search", _ctx())  # type: ignore[misc]
+    assert search.params == {"q": ha_search.params["search"]}
+    (date,) = sta.plan("filter_date", _ctx())  # type: ignore[misc]
+    start, end = tools.date_window(_ctx())
+    assert date.params == {"filter": f"created_on__between={start}..{end}"}
+
+    (detail,) = sta.plan("detail", _ctx())  # type: ignore[misc]
+    assert detail.path == "/admin/product/detail"
+    edit_form, save = sta.plan("edit_save", _ctx())  # type: ignore[misc]
+    assert edit_form.params == save.params
+    assert tools.target_id(save) == int(save.params["pk"])
+    assert save.ok == (303,)
+    assert {"supplier", "warehouse"} <= set(tools.payload(save))
+    create_form, created = sta.plan("create", _ctx())  # type: ignore[misc]
+    assert (create_form.method, created.method) == ("GET", "POST")
+    (deleted,) = sta.plan("delete", _ctx(delete_id=9))  # type: ignore[misc]
+    assert deleted.params == {"pk": "9", "name": "delete"}
+
+
+def test_starlette_admin_cannot_filter_by_a_relation_value() -> None:
+    """
+    Scenario: the foreign-key filter is reported as not supported, with the doc
+      Given Starlette-Admin, whose relation fields offer only null checks
+      When  the foreign-key filter is planned
+      Then  it is Unsupported with a link to the filters guide
+    """
+    plan = tools.tool("starlette_admin").plan("filter_fk", _ctx())
+
+    assert isinstance(plan, tools.Unsupported)
+    assert "is null" in plan.reason
+    assert plan.doc.endswith("/user-guide/filters/")
+
+
+def test_fastadmin_calls_its_json_api() -> None:
+    """
+    Scenario: FastAdmin's functions are the JSON API calls its page makes
+      Given FastAdmin and HyperAdmin with the same random draws
+      When  every function is planned
+      Then  the list filters match HyperAdmin's draws, writes send JSON with numbers, and the
+            item calls address the product in the path
+    """
+    fa = tools.tool("fastadmin")
+    ha = tools.tool("hyperadmin")
+
+    (search,) = fa.plan("search", _ctx())  # type: ignore[misc]
+    (ha_search,) = ha.plan("search", _ctx())  # type: ignore[misc]
+    assert search.params["search"] == ha_search.params["search"]
+    (fk,) = fa.plan("filter_fk", _ctx())  # type: ignore[misc]
+    (ha_fk,) = ha.plan("filter_fk", _ctx())  # type: ignore[misc]
+    assert fk.params["supplier__in"] == ha_fk.params["filter_supplier_id"]
+    (date,) = fa.plan("filter_date", _ctx())  # type: ignore[misc]
+    (ha_date,) = ha.plan("filter_date", _ctx())  # type: ignore[misc]
+    assert date.params["created_on__gte"] == ha_date.params["created_on__gte"]
+    assert date.params["created_on__lte"] == ha_date.params["created_on__lte"]
+
+    (detail,) = fa.plan("detail", _ctx())  # type: ignore[misc]
+    assert detail.path.startswith("/admin/api/retrieve/Product/")
+    opened, save = fa.plan("edit_save", _ctx())  # type: ignore[misc]
+    assert tools.target_id(opened) == tools.target_id(save)
+    assert save.method == "PATCH"
+    assert save.data is None
+    body = tools.payload(save)
+    assert isinstance(body["price"], float)
+    assert isinstance(body["supplier"], int)
+    (created,) = fa.plan("create", _ctx())  # type: ignore[misc]
+    assert (created.method, created.path) == ("POST", "/admin/api/add/Product")
+    (deleted,) = fa.plan("delete", _ctx(delete_id=9))  # type: ignore[misc]
+    assert (deleted.method, deleted.path) == ("DELETE", "/admin/api/delete/Product/9")
+
+
+def test_payload_refuses_a_call_without_a_body() -> None:
+    """
+    Scenario: a write check never reads a body that is not there
+      Given a GET request
+      When  its payload is asked for
+      Then  a ValueError names the request
+    """
+    with pytest.raises(ValueError, match="sends no body"):
+        tools.payload(tools.Call("GET", "/admin/product"))
+
+
 def test_sign_in_posts_the_credentials_and_the_csrf_token() -> None:
     """
     Scenario: login is on for every tool
@@ -198,6 +300,21 @@ def test_sign_in_posts_the_credentials_and_the_csrf_token() -> None:
 
     sa = tools.tool("sqladmin").login("bench", "pw", "ignored")
     assert sa.data == {"username": "bench", "password": "pw"}
+
+    # Starlette-Admin's token travels in the X-CSRFToken header, not in the form.
+    sta_tool = tools.tool("starlette_admin")
+    assert sta_tool.csrf_header == "X-CSRFToken"
+    assert sta_tool.login("bench", "pw", "tok").data == {"username": "bench", "password": "pw"}
+
+    # FastAdmin signs in through its JSON API and protects nothing with a CSRF token.
+    fa_tool = tools.tool("fastadmin")
+    fa = fa_tool.login("bench", "pw", "")
+    assert (fa.path, fa.json, fa.data) == (
+        "/admin/api/sign-in",
+        {"username": "bench", "password": "pw"},
+        None,
+    )
+    assert fa_tool.csrf_pattern is None
 
 
 def test_an_unknown_function_or_tool_is_refused() -> None:

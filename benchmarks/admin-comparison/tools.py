@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from models import DAYS, FIRST_DAY, SUPPLIERS, WAREHOUSES, name_for, sku_for
 
@@ -64,7 +64,10 @@ class Call:
     method: str
     path: str
     params: dict[str, str] = field(default_factory=dict)
+    #: A form body (``application/x-www-form-urlencoded``).
     data: dict[str, str] | None = None
+    #: A JSON body, for a tool whose browser client talks to a JSON API.
+    json: dict[str, Any] | None = None
     #: Status codes that count as success (redirects are not followed).
     ok: tuple[int, ...] = (200,)
     #: Text in the body that marks a failure despite an ``ok`` status.
@@ -267,6 +270,163 @@ class SQLAdmin(Tool):
         return {}
 
 
+class StarletteAdmin(Tool):
+    key = "starlette_admin"
+    title = "Starlette-Admin"
+    package = "starlette-admin"
+    docs = "https://jowilf.github.io/starlette-admin/"
+    login_path = "/admin/login"
+    # Double-submit CSRF: the login page carries the signed token that the cookie holds, and
+    # an unsafe request sends it back in this header (the admin's own JavaScript does too).
+    csrf_pattern = r'name="csrftoken" value="([^"]+)"'
+    csrf_header = "X-CSRFToken"
+    _base = "/admin/product"
+
+    def login(self, username: str, password: str, token: str) -> Call:  # noqa: ARG002
+        return Call(
+            "POST", self.login_path, data={"username": username, "password": password}, ok=(303,)
+        )
+
+    def _values(self, ctx: Context, product_id: int | None = None) -> dict[str, str]:
+        # The relation fields post the related row's primary key under the relation's name.
+        return {
+            **product_values(ctx, product_id),
+            "supplier": str(ctx.rng.randint(1, SUPPLIERS)),
+            "warehouse": str(ctx.rng.randint(1, WAREHOUSES)),
+        }
+
+    def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
+        if function == "filter_fk":
+            return Unsupported(
+                "a relation field offers only the 'is null' and 'is not null' filters; "
+                "filtering by a supplier needs the supplier_id column shown in the list",
+                "https://jowilf.github.io/starlette-admin/user-guide/filters/",
+            )
+        if function in _LIST_FUNCTIONS:
+            return [Call("GET", f"{self._base}/list", params=self._list_params(function, ctx))]
+        if function == "detail":
+            params = {"pk": str(ctx.rng.randint(1, ctx.rows))}
+            return [Call("GET", f"{self._base}/detail", params=params)]
+        if function == "edit_save":
+            product_id = ctx.rng.randint(1, ctx.rows)
+            params = {"pk": str(product_id)}
+            edit = f"{self._base}/edit"
+            return [
+                Call("GET", edit, params=params),
+                Call("POST", edit, params=params, data=self._values(ctx, product_id), ok=(303,)),
+            ]
+        if function == "create":
+            create = f"{self._base}/create"
+            return [Call("GET", create), Call("POST", create, data=self._values(ctx), ok=(303,))]
+        if function == "delete":
+            # The row action answers 200 with {"redirect": ...}, or 400 with {"msg": ...}.
+            params = {"pk": str(ctx.delete_id), "name": "delete"}
+            return [Call("POST", "/admin/_api/product/row-action", params=params)]
+        return _unknown(function)
+
+    def _list_params(self, function: str, ctx: Context) -> dict[str, str]:
+        if function == "list_deep":
+            return {"page": str(deep_page(ctx.rows))}
+        if function == "sort_indexed":
+            return {"sort": "sku__desc"}
+        if function == "sort_unindexed":
+            return {"sort": "price__desc"}
+        if function == "search":
+            return {"q": search_term(ctx)}
+        if function == "filter_date":
+            start, end = date_window(ctx)
+            return {"filter": f"created_on__between={start.isoformat()}..{end.isoformat()}"}
+        return {}
+
+
+class FastAdmin(Tool):
+    """A React single-page app over a JSON API: every function is the API call the page makes.
+
+    The page itself (``/admin/``) is a static file the browser caches, so the measured requests
+    are the ones that carry data, the same as the HTML responses of the other tools.
+
+    The date filter, detail, edit and delete are mapped as documented but fail on PostgreSQL +
+    asyncpg (string values reach the query unconverted); the check reports them as failed.
+    See ``apps/CONFIG.md``.
+    """
+
+    key = "fastadmin"
+    title = "FastAdmin"
+    package = "fastadmin"
+    docs = "https://vsdudakov.github.io/fastadmin/"
+    login_path = "/admin/"
+    _api = "/admin/api"
+
+    def login(self, username: str, password: str, token: str) -> Call:  # noqa: ARG002
+        body = {"username": username, "password": password}
+        return Call("POST", f"{self._api}/sign-in", json=body)
+
+    def _values(self, ctx: Context, product_id: int | None = None) -> dict[str, Any]:
+        # What the form sends: numbers as JSON numbers, relations as the related primary key.
+        values = product_values(ctx, product_id)
+        return {
+            **values,
+            "price": float(values["price"]),
+            "stock": int(values["stock"]),
+            "supplier": ctx.rng.randint(1, SUPPLIERS),
+            "warehouse": ctx.rng.randint(1, WAREHOUSES),
+        }
+
+    def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
+        if function in _LIST_FUNCTIONS:
+            params = {"offset": "0", "limit": str(PAGE_SIZE), **self._list_params(function, ctx)}
+            return [Call("GET", f"{self._api}/list/Product", params=params)]
+        if function == "detail":
+            return [Call("GET", f"{self._api}/retrieve/Product/{ctx.rng.randint(1, ctx.rows)}")]
+        if function == "edit_save":
+            product_id = ctx.rng.randint(1, ctx.rows)
+            return [
+                Call("GET", f"{self._api}/retrieve/Product/{product_id}"),
+                Call(
+                    "PATCH",
+                    f"{self._api}/change/Product/{product_id}",
+                    json=self._values(ctx, product_id),
+                ),
+            ]
+        if function == "create":
+            # The add form needs no server round trip before the save.
+            return [Call("POST", f"{self._api}/add/Product", json=self._values(ctx))]
+        if function == "delete":
+            return [Call("DELETE", f"{self._api}/delete/Product/{ctx.delete_id}")]
+        return _unknown(function)
+
+    def _list_params(self, function: str, ctx: Context) -> dict[str, str]:
+        if function == "list_deep":
+            return {"offset": str((deep_page(ctx.rows) - 1) * PAGE_SIZE)}
+        if function == "sort_indexed":
+            return {"sort_by": "-sku"}
+        if function == "sort_unindexed":
+            return {"sort_by": "-price"}
+        if function == "search":
+            return {"search": search_term(ctx)}
+        if function == "filter_fk":
+            # The supplier filter is a multi-select: the page sends ``supplier__in``.
+            return {"supplier__in": str(ctx.rng.randint(1, SUPPLIERS))}
+        if function == "filter_date":
+            start, end = date_window(ctx)
+            return {"created_on__gte": start.isoformat(), "created_on__lte": end.isoformat()}
+        return {}
+
+
+def target_id(call: Call) -> int:
+    """The product a detail, edit or delete request addresses (``?pk=`` or the last segment)."""
+    return int(call.params.get("pk") or call.path.rsplit("/", 1)[1])
+
+
+def payload(call: Call) -> dict[str, Any]:
+    """The body a write request sends, form or JSON."""
+    body = call.data if call.data is not None else call.json
+    if body is None:
+        msg = f"{call.method} {call.path} sends no body"
+        raise ValueError(msg)
+    return body
+
+
 _LIST_FUNCTIONS = frozenset(
     {
         "list_first",
@@ -285,7 +445,9 @@ def _unknown(function: str) -> NoReturn:
     raise ValueError(msg)
 
 
-TOOLS: dict[str, Tool] = {tool.key: tool for tool in (HyperAdmin(), SQLAdmin())}
+TOOLS: dict[str, Tool] = {
+    tool.key: tool for tool in (HyperAdmin(), SQLAdmin(), StarletteAdmin(), FastAdmin())
+}
 
 
 def tool(key: str) -> Tool:

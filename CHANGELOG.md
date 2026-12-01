@@ -26,7 +26,8 @@ they bumped the minor version.
   trusts, what the host application is responsible for, and which reports are not vulnerabilities,
   with the reason for each. `SECURITY.md` links to it.
 - Added `benchmarks/admin-comparison/`, a reproducible benchmark of Python admin tools on one
-  seeded 1-million-row PostgreSQL 17 database (HyperAdmin and SQLAdmin so far), and its method
+  seeded 1-million-row PostgreSQL 17 database (HyperAdmin, SQLAdmin, Starlette-Admin and
+  FastAdmin so far), and its method
   in `docs/specs/admin-comparison-benchmark.md`. No results are published yet.
 
 ## [1.0.0] - 2026-11-28

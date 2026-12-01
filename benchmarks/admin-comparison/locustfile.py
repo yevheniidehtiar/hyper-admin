@@ -64,6 +64,7 @@ class AdminUser(HttpUser):
             call.path,
             params=call.params or None,
             data=call.data,
+            json=call.json,
             name=name,
             allow_redirects=False,
             catch_response=True,
