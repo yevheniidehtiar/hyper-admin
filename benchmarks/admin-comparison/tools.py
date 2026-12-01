@@ -12,7 +12,8 @@ in the :class:`Context`, so a test can pin them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -20,6 +21,7 @@ from models import DAYS, FIRST_DAY, SUPPLIERS, WAREHOUSES, name_for, sku_for
 
 if TYPE_CHECKING:
     import random
+    from collections.abc import Mapping
 
 #: The functions of the method, in the order the runner measures them. The writes come last
 #: so the reads see the seeded table.
@@ -137,6 +139,27 @@ class Tool:
     #: it on later unsafe requests. ``None`` when the tool has no CSRF protection.
     csrf_pattern: str | None = None
     csrf_header: str | None = None
+    #: The form field that carries the token in every form body (Flask-Admin's ``SecureForm``
+    #: reads it from the form only).
+    csrf_field: str | None = None
+    #: A cookie whose current value is the token, read again before every request (Django
+    #: rotates the token when a user signs in; its docs read it from the cookie for scripts).
+    csrf_cookie: str | None = None
+
+    def csrf_token(self, page: str, cookies: Mapping[str, str | None]) -> str:
+        """The CSRF token to send now: from the cookie, from the login page, or none."""
+        if self.csrf_cookie is not None:
+            return cookies.get(self.csrf_cookie) or ""
+        if self.csrf_pattern is not None:
+            match = re.search(self.csrf_pattern, page)
+            return match.group(1) if match else ""
+        return ""
+
+    def with_csrf(self, call: Call, token: str) -> Call:
+        """``call`` with ``token`` in its form body, for a tool that reads it there."""
+        if self.csrf_field is None or call.data is None:
+            return call
+        return replace(call, data={**call.data, self.csrf_field: token})
 
     def login(self, username: str, password: str, token: str) -> Call:
         raise NotImplementedError
@@ -413,9 +436,162 @@ class FastAdmin(Tool):
         return {}
 
 
+class FlaskAdmin(Tool):
+    """Flask-Admin's SQLAlchemy ``ModelView``: a WSGI app, served as ``apps/CONFIG.md`` says.
+
+    Its forms are ``SecureForm``: the token is the login page's (a session-bound HMAC valid for
+    30 minutes) and goes into every form body as ``csrf_token``.
+    """
+
+    key = "flask_admin"
+    title = "Flask-Admin"
+    package = "flask-admin"
+    docs = "https://flask-admin.readthedocs.io/en/latest/"
+    login_path = "/admin/login/"
+    csrf_pattern = r'name="csrf_token" type="hidden" value="([^"]+)"'
+    csrf_field = "csrf_token"
+    _base = "/admin/product"
+    #: Positions in ``column_list`` (id, sku, name, price, created_on, supplier).
+    _sku_column, _price_column = 1, 3
+
+    def login(self, username: str, password: str, token: str) -> Call:
+        data = {"username": username, "password": password, "csrf_token": token}
+        return Call("POST", self.login_path, data=data, ok=(302,))
+
+    def _values(self, ctx: Context, product_id: int | None = None) -> dict[str, str]:
+        # The form shows the relationships, posted as the related row's primary key.
+        return {
+            **product_values(ctx, product_id),
+            "supplier": str(ctx.rng.randint(1, SUPPLIERS)),
+            "warehouse": str(ctx.rng.randint(1, WAREHOUSES)),
+        }
+
+    def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
+        if function in _LIST_FUNCTIONS:
+            return [Call("GET", f"{self._base}/", params=self._list_params(function, ctx))]
+        if function == "detail":
+            params = {"id": str(ctx.rng.randint(1, ctx.rows))}
+            return [Call("GET", f"{self._base}/details/", params=params)]
+        if function == "edit_save":
+            product_id = ctx.rng.randint(1, ctx.rows)
+            params = {"id": str(product_id)}
+            edit = f"{self._base}/edit/"
+            return [
+                Call("GET", edit, params=params),
+                Call("POST", edit, params=params, data=self._values(ctx, product_id), ok=(302,)),
+            ]
+        if function == "create":
+            create = f"{self._base}/new/"
+            return [Call("GET", create), Call("POST", create, data=self._values(ctx), ok=(302,))]
+        if function == "delete":
+            # The list's delete button posts this form; it redirects whether or not it deleted,
+            # so the correctness check reads the database.
+            data = {"id": str(ctx.delete_id)}
+            return [Call("POST", f"{self._base}/delete/", data=data, ok=(302,))]
+        return _unknown(function)
+
+    def _list_params(self, function: str, ctx: Context) -> dict[str, str]:
+        if function == "list_deep":
+            return {"page": str(deep_page(ctx.rows) - 1)}  # Flask-Admin's pages start at 0
+        if function == "sort_indexed":
+            return {"sort": str(self._sku_column), "desc": "1"}
+        if function == "sort_unindexed":
+            return {"sort": str(self._price_column), "desc": "1"}
+        if function == "search":
+            return {"search": search_term(ctx)}
+        if function == "filter_fk":
+            return {"flt0_supplier_id_equals": str(ctx.rng.randint(1, SUPPLIERS))}
+        if function == "filter_date":
+            start, end = date_window(ctx)  # the "between" filter is inclusive
+            return {"flt0_created_on_between": f"{start.isoformat()} to {end.isoformat()}"}
+        return {}
+
+
+class DjangoAdmin(Tool):
+    """Django admin over unmanaged models of the same tables: a WSGI app (``apps/CONFIG.md``).
+
+    Django rotates the CSRF token at sign-in, so the token is read from the ``csrftoken``
+    cookie before every request and sent in ``X-CSRFToken``, as Django's docs show for
+    scripts. A superuser's item page is the change form, so "detail" opens it.
+    """
+
+    key = "django_admin"
+    title = "Django admin"
+    package = "django"
+    docs = "https://docs.djangoproject.com/en/6.1/ref/contrib/admin/"
+    login_path = "/admin/login/"
+    csrf_cookie = "csrftoken"
+    csrf_header = "X-CSRFToken"
+    _base = "/admin/bench/product"
+    #: Positions in the changelist columns: the action checkbox, then ``list_display``
+    #: (id, sku, name, price, created_on, supplier).
+    _sku_column, _price_column = 2, 4
+
+    def login(self, username: str, password: str, token: str) -> Call:  # noqa: ARG002
+        data = {"username": username, "password": password, "next": "/admin/"}
+        return Call("POST", self.login_path, data=data, ok=(302,))
+
+    def _values(self, ctx: Context, product_id: int | None = None) -> dict[str, str]:
+        return {
+            **product_values(ctx, product_id),
+            "supplier": str(ctx.rng.randint(1, SUPPLIERS)),
+            "warehouse": str(ctx.rng.randint(1, WAREHOUSES)),
+        }
+
+    def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
+        if function in _LIST_FUNCTIONS:
+            return [Call("GET", f"{self._base}/", params=self._list_params(function, ctx))]
+        if function == "detail":
+            return [Call("GET", f"{self._base}/{ctx.rng.randint(1, ctx.rows)}/change/")]
+        if function == "edit_save":
+            product_id = ctx.rng.randint(1, ctx.rows)
+            change = f"{self._base}/{product_id}/change/"
+            return [
+                Call("GET", change),
+                Call("POST", change, data=self._values(ctx, product_id), ok=(302,)),
+            ]
+        if function == "create":
+            add = f"{self._base}/add/"
+            return [Call("GET", add), Call("POST", add, data=self._values(ctx), ok=(302,))]
+        if function == "delete":
+            # The confirmation page's "Yes, I'm sure" button.
+            delete = f"{self._base}/{ctx.delete_id}/delete/"
+            return [Call("POST", delete, data={"post": "yes"}, ok=(302,))]
+        return _unknown(function)
+
+    def _list_params(self, function: str, ctx: Context) -> dict[str, str]:
+        if function == "list_deep":
+            return {"p": str(deep_page(ctx.rows))}
+        if function == "sort_indexed":
+            return {"o": f"-{self._sku_column}"}
+        if function == "sort_unindexed":
+            return {"o": f"-{self._price_column}"}
+        if function == "search":
+            return {"q": search_term(ctx)}
+        if function == "filter_fk":
+            return {"supplier__id__exact": str(ctx.rng.randint(1, SUPPLIERS))}
+        if function == "filter_date":
+            # The date filter's own parameters: from the first day, before the day after.
+            start, end = date_window(ctx)
+            return {
+                "created_on__gte": start.isoformat(),
+                "created_on__lt": (end + timedelta(days=1)).isoformat(),
+            }
+        return {}
+
+
 def target_id(call: Call) -> int:
-    """The product a detail, edit or delete request addresses (``?pk=`` or the last segment)."""
-    return int(call.params.get("pk") or call.path.rsplit("/", 1)[1])
+    """The product a detail, edit or delete request addresses.
+
+    ``?pk=`` or ``?id=`` when the request has one, else the last number in the path
+    (``/product/42`` or ``/product/42/change/``).
+    """
+    for key in ("pk", "id"):
+        if key in call.params:
+            return int(call.params[key])
+    if call.data is not None and "id" in call.data:
+        return int(call.data["id"])
+    return int([part for part in call.path.split("/") if part.isdigit()][-1])
 
 
 def payload(call: Call) -> dict[str, Any]:
@@ -446,7 +622,15 @@ def _unknown(function: str) -> NoReturn:
 
 
 TOOLS: dict[str, Tool] = {
-    tool.key: tool for tool in (HyperAdmin(), SQLAdmin(), StarletteAdmin(), FastAdmin())
+    tool.key: tool
+    for tool in (
+        HyperAdmin(),
+        SQLAdmin(),
+        StarletteAdmin(),
+        FastAdmin(),
+        FlaskAdmin(),
+        DjangoAdmin(),
+    )
 }
 
 

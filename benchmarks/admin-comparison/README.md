@@ -6,8 +6,10 @@ with about 1 million products. The rules (contenders, functions, load, fairness)
 [`docs/specs/admin-comparison-benchmark.md`](../../docs/specs/admin-comparison-benchmark.md);
 every non-default setting of every tool is in [`apps/CONFIG.md`](apps/CONFIG.md).
 
-Built so far: HyperAdmin, SQLAdmin, Starlette-Admin and FastAdmin (keys `hyperadmin`,
-`sqladmin`, `starlette_admin`, `fastadmin`). Flask-Admin and Django admin are planned.
+Built: HyperAdmin, SQLAdmin, Starlette-Admin and FastAdmin (keys `hyperadmin`, `sqladmin`,
+`starlette_admin`, `fastadmin`), and the two WSGI baselines Flask-Admin and Django admin
+(`flask_admin`, `django_admin`), served by the same uvicorn worker through `a2wsgi`
+(see `apps/CONFIG.md`).
 
 ## Run it
 
@@ -65,6 +67,7 @@ Main options (`run.py --help` lists them all):
 | `locustfile.py` | The one Locust scenario: one function per run |
 | `run.py` | Everything above in order, and the report |
 | `apps/<tool>_app.py` | The contender's app over the shared models |
+| `apps/django_bench/` | Django admin's app: unmanaged models of the shared tables, its admin and URLs |
 | `apps/CONFIG.md` | Every non-default setting per contender, with the doc link |
 | `envs/<tool>.txt` | The contender's pinned dependency set |
 
@@ -77,7 +80,7 @@ uv run python benchmarks/admin-comparison/seed.py \
 
 ## Adding a contender
 
-1. `apps/<key>_app.py`: an ASGI (or WSGI behind an adapter) app named `app`, reading
+1. `apps/<key>_app.py`: an ASGI (or WSGI behind `a2wsgi`, 15 threads) app named `app`, reading
    `BENCH_DATABASE_URL`, `BENCH_USERNAME` and `BENCH_PASSWORD`, with login on.
 2. `envs/<key>.txt`: the tool and its whole dependency set, every line pinned with `==`.
 3. A `Tool` subclass in `tools.py` and its entry in `TOOLS`; a function it cannot do returns

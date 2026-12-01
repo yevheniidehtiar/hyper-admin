@@ -121,8 +121,14 @@ class Checker:
         self.db_url, self.username, self.password = db_url, username, password
         self.engine = create_engine(db_url)
         self.session: requests.Session = requests.Session()
+        self.token = ""  # the CSRF token, set at sign-in
 
     def _send(self, call: Call) -> requests.Response:
+        if self.tool.csrf_cookie is not None and self.tool.csrf_header is not None:
+            self.session.headers[self.tool.csrf_header] = self.tool.csrf_token(
+                "", self.session.cookies
+            )
+        call = self.tool.with_csrf(call, self.token)
         return self.session.request(
             call.method,
             self.base + call.path,
@@ -135,12 +141,10 @@ class Checker:
 
     def sign_in(self) -> str | None:
         page = self.session.get(self.base + self.tool.login_path, timeout=30)
-        token = ""
-        if self.tool.csrf_pattern and self.tool.csrf_header:
-            match = re.search(self.tool.csrf_pattern, page.text)
-            token = match.group(1) if match else ""
-            self.session.headers[self.tool.csrf_header] = token
-        call = self.tool.login(self.username, self.password, token)
+        self.token = self.tool.csrf_token(page.text, self.session.cookies)
+        if self.tool.csrf_header is not None:
+            self.session.headers[self.tool.csrf_header] = self.token
+        call = self.tool.login(self.username, self.password, self.token)
         resp = self._send(call)
         if resp.status_code not in call.ok:
             return f"sign-in answered {resp.status_code}"

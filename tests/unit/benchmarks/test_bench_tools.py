@@ -77,7 +77,7 @@ def test_product_values_resave_the_seeded_identity() -> None:
 def test_every_contender_maps_every_function(key: str, function: str) -> None:
     """
     Scenario: every function is either requests or "not supported", never blank
-      Given a contender of the SQLAlchemy lane
+      Given a contender of the SQLAlchemy lane or a baseline
       When  it is asked for the requests of a function of the method
       Then  it returns at least one request, or Unsupported with a reason and a docs link
     """
@@ -329,3 +329,163 @@ def test_an_unknown_function_or_tool_is_refused() -> None:
             tools.tool(key).plan("browse", _ctx())
     with pytest.raises(ValueError, match="unknown tool 'nope'"):
         tools.tool("nope")
+
+
+def test_flask_admin_spells_the_list_functions_its_own_way() -> None:
+    """
+    Scenario: Flask-Admin gets the same page, sorts, search and filters in its own parameters
+      Given Flask-Admin and HyperAdmin with the same random draws
+      When  the list functions are planned
+      Then  the deep page is the same rows on Flask-Admin's 0-based page, the sorts name the
+            list column by position, and search and filters ask for HyperAdmin's values
+    """
+    fl = tools.tool("flask_admin")
+    ha = tools.tool("hyperadmin")
+
+    (deep,) = fl.plan("list_deep", _ctx())  # type: ignore[misc]
+    assert deep.path == "/admin/product/"
+    assert deep.params == {"page": str(tools.deep_page(1_000_000) - 1)}
+    (by_sku,) = fl.plan("sort_indexed", _ctx())  # type: ignore[misc]
+    assert by_sku.params == {"sort": "1", "desc": "1"}
+    (by_price,) = fl.plan("sort_unindexed", _ctx())  # type: ignore[misc]
+    assert by_price.params == {"sort": "3", "desc": "1"}
+    (search,) = fl.plan("search", _ctx())  # type: ignore[misc]
+    (ha_search,) = ha.plan("search", _ctx())  # type: ignore[misc]
+    assert search.params == ha_search.params
+    (fk,) = fl.plan("filter_fk", _ctx())  # type: ignore[misc]
+    (ha_fk,) = ha.plan("filter_fk", _ctx())  # type: ignore[misc]
+    assert fk.params == {"flt0_supplier_id_equals": ha_fk.params["filter_supplier_id"]}
+    (date,) = fl.plan("filter_date", _ctx())  # type: ignore[misc]
+    start, end = tools.date_window(_ctx())
+    assert date.params == {"flt0_created_on_between": f"{start} to {end}"}
+
+
+def test_flask_admin_writes_address_the_product_with_id() -> None:
+    """
+    Scenario: Flask-Admin's item pages take ?id= and its writes post the CSRF-protected form
+      Given Flask-Admin, whose forms are SecureForm
+      When  detail, edit, create and delete are planned and the token is added
+      Then  every item request addresses the product with ?id=, the saves redirect, and every
+            form body carries the csrf_token field
+    """
+    fl = tools.tool("flask_admin")
+    assert fl.csrf_field == "csrf_token"
+
+    (detail,) = fl.plan("detail", _ctx())  # type: ignore[misc]
+    assert detail.path == "/admin/product/details/"
+    assert tools.target_id(detail) == int(detail.params["id"])
+    edit_form, save = fl.plan("edit_save", _ctx())  # type: ignore[misc]
+    assert edit_form.params == save.params
+    assert save.ok == (302,)
+    assert {"supplier", "warehouse"} <= set(tools.payload(save))
+    assert fl.with_csrf(save, "tok").data == {**tools.payload(save), "csrf_token": "tok"}
+    assert fl.with_csrf(edit_form, "tok") is edit_form
+    create_form, created = fl.plan("create", _ctx())  # type: ignore[misc]
+    assert (create_form.path, created.method) == ("/admin/product/new/", "POST")
+    (deleted,) = fl.plan("delete", _ctx(delete_id=9))  # type: ignore[misc]
+    assert (deleted.method, deleted.path, deleted.data) == (
+        "POST",
+        "/admin/product/delete/",
+        {"id": "9"},
+    )
+    assert tools.target_id(deleted) == 9
+
+    login = fl.login("bench", "pw", "tok")
+    assert login.data == {"username": "bench", "password": "pw", "csrf_token": "tok"}
+    page = '<input id="csrf_token" name="csrf_token" type="hidden" value="ab##cd">'
+    assert fl.csrf_token(page, {}) == "ab##cd"
+    assert fl.csrf_token("<form></form>", {}) == ""
+
+
+def test_django_admin_spells_the_list_functions_its_own_way() -> None:
+    """
+    Scenario: Django admin gets the same page, sorts, search and filters in its own parameters
+      Given Django admin and HyperAdmin with the same random draws
+      When  the list functions are planned
+      Then  the deep page is ?p=, the sorts name the list_display column after the action
+            checkbox, search is ?q=, and the inclusive week becomes gte the first day and lt the
+            day after the last
+    """
+    dj = tools.tool("django_admin")
+    ha = tools.tool("hyperadmin")
+
+    (first,) = dj.plan("list_first", _ctx())  # type: ignore[misc]
+    assert (first.path, first.params) == ("/admin/bench/product/", {})
+    (deep,) = dj.plan("list_deep", _ctx())  # type: ignore[misc]
+    assert deep.params == {"p": "20001"}
+    (by_sku,) = dj.plan("sort_indexed", _ctx())  # type: ignore[misc]
+    assert by_sku.params == {"o": "-2"}
+    (by_price,) = dj.plan("sort_unindexed", _ctx())  # type: ignore[misc]
+    assert by_price.params == {"o": "-4"}
+    (search,) = dj.plan("search", _ctx())  # type: ignore[misc]
+    (ha_search,) = ha.plan("search", _ctx())  # type: ignore[misc]
+    assert search.params == {"q": ha_search.params["search"]}
+    (fk,) = dj.plan("filter_fk", _ctx())  # type: ignore[misc]
+    (ha_fk,) = ha.plan("filter_fk", _ctx())  # type: ignore[misc]
+    assert fk.params == {"supplier__id__exact": ha_fk.params["filter_supplier_id"]}
+    (date,) = dj.plan("filter_date", _ctx())  # type: ignore[misc]
+    start, end = tools.date_window(_ctx())
+    assert date.params == {
+        "created_on__gte": start.isoformat(),
+        "created_on__lt": (end + timedelta(days=1)).isoformat(),
+    }
+
+
+def test_django_admin_reads_the_csrf_token_from_its_cookie() -> None:
+    """
+    Scenario: Django's rotated CSRF token is read from the cookie, as its docs advise for scripts
+      Given Django admin, which rotates the CSRF token when a user signs in
+      When  the token is asked for with and without a csrftoken cookie
+      Then  it is the cookie's current value, sent in the X-CSRFToken header, never a form field
+    """
+    dj = tools.tool("django_admin")
+
+    assert dj.csrf_token("<html></html>", {"csrftoken": "secret"}) == "secret"
+    assert dj.csrf_token("<html></html>", {}) == ""
+    assert dj.csrf_header == "X-CSRFToken"
+    login = dj.login("bench", "pw", "secret")
+    assert login.data == {"username": "bench", "password": "pw", "next": "/admin/"}
+    assert login.ok == (302,)
+    assert dj.with_csrf(login, "secret") is login
+
+
+def test_django_admin_item_pages_are_the_change_form() -> None:
+    """
+    Scenario: Django admin's detail is its change page and delete posts the confirmation
+      Given Django admin, which has no separate read-only page for a superuser
+      When  detail, edit, create and delete are planned
+      Then  detail and edit open /<id>/change/, the saves redirect, and delete posts post=yes to
+            /<id>/delete/
+    """
+    dj = tools.tool("django_admin")
+
+    (detail,) = dj.plan("detail", _ctx())  # type: ignore[misc]
+    assert detail.path.endswith("/change/")
+    edit_form, save = dj.plan("edit_save", _ctx())  # type: ignore[misc]
+    assert edit_form.path == save.path
+    assert tools.target_id(save) == tools.target_id(edit_form)
+    assert save.ok == (302,)
+    assert {"supplier", "warehouse"} <= set(tools.payload(save))
+    create_form, created = dj.plan("create", _ctx())  # type: ignore[misc]
+    assert create_form.path == created.path == "/admin/bench/product/add/"
+    (deleted,) = dj.plan("delete", _ctx(delete_id=9))  # type: ignore[misc]
+    assert (deleted.method, deleted.path, deleted.data) == (
+        "POST",
+        "/admin/bench/product/9/delete/",
+        {"post": "yes"},
+    )
+    assert tools.target_id(deleted) == 9
+
+
+def test_a_tool_without_csrf_has_no_token() -> None:
+    """
+    Scenario: a tool without CSRF protection sends no token
+      Given SQLAdmin, which has no CSRF token
+      When  the token is asked for
+      Then  it is empty and no request is changed
+    """
+    sa = tools.tool("sqladmin")
+    call = tools.Call("POST", "/admin/product/create", data={"sku": "x"})
+
+    assert sa.csrf_token('name="csrf_token" value="x"', {"csrftoken": "y"}) == ""
+    assert sa.with_csrf(call, "") is call
