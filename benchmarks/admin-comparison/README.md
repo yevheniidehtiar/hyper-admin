@@ -1,0 +1,87 @@
+# Admin comparison benchmark
+
+The same twelve functions (sign in, list, deep page, two sorts, search, two filters, detail,
+edit, create, delete) measured against several Python admin tools on one PostgreSQL 17 database
+with about 1 million products. The rules (contenders, functions, load, fairness) are in
+[`docs/specs/admin-comparison-benchmark.md`](../../docs/specs/admin-comparison-benchmark.md);
+every non-default setting of every tool is in [`apps/CONFIG.md`](apps/CONFIG.md).
+
+Built so far: HyperAdmin and SQLAdmin. The other contenders of the method are planned.
+
+## Run it
+
+Needs `uv`, Docker (or a PostgreSQL server you run, see `--database-url`) and an idle machine.
+
+```bash
+uv sync --all-extras    # the runner's own tools: SQLAlchemy, psycopg, Locust, psutil
+
+# The full method: 1,000,000 products, 20 users, 60 s per function, two runs each.
+uv run python benchmarks/admin-comparison/run.py
+
+# A smoke run: small table, short runs, no idle gate (the report says the numbers are not
+# comparable).
+uv run python benchmarks/admin-comparison/run.py --tools hyperadmin,sqladmin \
+    --rows 20000 --duration 10 --users 3 --ramp 2 --warmup 2 --delete-pool 2000 --no-idle-gate
+```
+
+What `run.py` does:
+
+1. Starts `postgres:17` in Docker on a free port (removed at the end), or uses `--database-url`.
+2. Seeds `--rows` products into a template database with `seed.py` and checks the index set.
+3. Per contender: builds `reports/admin-comparison/venvs/<tool>` from `envs/<tool>.txt` with
+   `uv` (rebuilt only when the file changes), copies the template into a fresh database, and
+   starts `apps/<tool>_app.py` with one uvicorn worker.
+4. Sends every function once and checks the answer against the database (`verify.py`). A
+   function that shows the wrong rows is reported as failed and not measured.
+5. Runs every function `--repeats` times (2) through `locustfile.py`; the last run counts. Before
+   each run the idle gate waits for a quiet host. Peak CPU and memory of the app and of the
+   database are sampled during the run.
+6. Writes `--out` (`reports/admin-comparison/`): `<tool>/<function>-<n>.json` per run,
+   `<tool>/app.log`, `results.json` and `summary.md`.
+
+Main options (`run.py --help` lists them all):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--tools` | all built | Comma-separated contenders (`hyperadmin,sqladmin`) |
+| `--functions` | all twelve | Comma-separated functions (`sign_in,list_first,...`) |
+| `--rows` | 1000000 | Products in the main table |
+| `--users`, `--ramp`, `--warmup`, `--duration` | 20, 10 s, 5 s, 60 s | Load shape |
+| `--repeats` | 2 | Runs per function; the last counts |
+| `--database-url` | none | A PostgreSQL server to use instead of Docker (needs `CREATE DATABASE`) |
+| `--python` | 3.12 | Python of the contender virtualenvs |
+| `--no-idle-gate` | gate on | Skip the quiet-host wait (smoke runs only) |
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `models.py` | The shared schema: plain SQLAlchemy 2.0, no admin import |
+| `seed.py` | Deterministic seed (`--seed`, `--rows`), `COPY` load, index check |
+| `database.py` | Docker PostgreSQL 17 on a free port, and the idle-host gate |
+| `tools.py` | Per contender: login form, CSRF, and the requests of each function, or "not supported" |
+| `verify.py` | The correctness check before the load |
+| `locustfile.py` | The one Locust scenario: one function per run |
+| `run.py` | Everything above in order, and the report |
+| `apps/<tool>_app.py` | The contender's app over the shared models |
+| `apps/CONFIG.md` | Every non-default setting per contender, with the doc link |
+| `envs/<tool>.txt` | The contender's pinned dependency set |
+
+The seed can also run alone:
+
+```bash
+uv run python benchmarks/admin-comparison/seed.py \
+    --url postgresql+psycopg://bench:bench@127.0.0.1:5432/bench --rows 1000000
+```
+
+## Adding a contender
+
+1. `apps/<key>_app.py`: an ASGI (or WSGI behind an adapter) app named `app`, reading
+   `BENCH_DATABASE_URL`, `BENCH_USERNAME` and `BENCH_PASSWORD`, with login on.
+2. `envs/<key>.txt`: the tool and its whole dependency set, every line pinned with `==`.
+3. A `Tool` subclass in `tools.py` and its entry in `TOOLS`; a function it cannot do returns
+   `Unsupported(reason, doc)`.
+4. Its settings in `apps/CONFIG.md`.
+
+Unit tests of the pure parts live in `tests/unit/benchmarks/`. Do not publish numbers from a run
+without the idle gate, and give each maintainer a review window first.
