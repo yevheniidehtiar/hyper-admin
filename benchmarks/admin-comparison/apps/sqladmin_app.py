@@ -107,6 +107,11 @@ class ProductView(ModelView, model=Product):
         ),
     ]
     page_size = 25
+    # The documented option for a relation to a large table: the form loads the chosen
+    # supplier, not all 600, as HyperAdmin's autocomplete does above its preload threshold.
+    form_ajax_refs: ClassVar[dict[str, dict[str, Any]]] = {
+        "supplier": {"fields": ("name",), "order_by": "id"}
+    }
 
 
 class SupplierView(ModelView, model=Supplier):

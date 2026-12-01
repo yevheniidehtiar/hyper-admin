@@ -8,8 +8,9 @@ Shared by every contender (not a tool setting):
 
 | Setting | Value | Why |
 |---|---|---|
-| Server | `uvicorn` with one worker, `uvloop` + `httptools` (pinned in `envs/<tool>.txt`) | Same server stack, one process to measure |
-| Database driver | `asyncpg`, SQLAlchemy's default pool (5 + 10 overflow) | Same pool for every tool |
+| Server | `uvicorn` with one worker, `uvloop` + `httptools` (pinned in `envs/<tool>.txt`); the two WSGI tools behind `a2wsgi` with 15 threads | Same server stack, one process to measure (see "Serving the two WSGI baselines") |
+| Database driver | `asyncpg`, SQLAlchemy's default pool (5 + 10 overflow); the WSGI tools `psycopg` 3 with at most 15 connections | Same connection ceiling for every tool |
+| Foreign key to `supplier` (600 rows) in the product form | Loaded lazily (autocomplete or AJAX), never a `<select>` of every supplier | Each tool's documented option for a large related table; HyperAdmin does this by default |
 | Schema and indexes | `models.py`, `models.INDEXES` (checked after every seed) | The numbers differ because of the admin, not the data |
 | Login | On, one user `bench`, password hashed with Argon2 (`argon2-cffi` defaults) | An admin without login is not a comparable deployment |
 | Main list columns | id, SKU, name, price, created on, supplier | Same columns, same relation shown |
@@ -46,6 +47,7 @@ App: [`sqladmin_app.py`](sqladmin_app.py). Pins: [`../envs/sqladmin.txt`](../env
 | `ProductView.column_sortable_list` | id, SKU, price, created on | none (no sorting) | The two sort functions need SKU and price | [Model view](https://aminalaee.github.io/sqladmin/configurations/) |
 | `ProductView.column_filters` | `ForeignKeyFilter(supplier_id)`, two `OperationColumnFilter(created_on)` | none | The two filters of the method; a date range is two operation filters (after, before) | [Model view filters](https://aminalaee.github.io/sqladmin/configurations/) |
 | `ProductView.page_size` | `25` | `10` | Page size of the method | [Model view](https://aminalaee.github.io/sqladmin/configurations/) |
+| `ProductView.form_ajax_refs` | `supplier` by name | none (a `<select>` of every supplier) | Documented option for a relation to a large table: the form loads the chosen supplier, not all 600, as HyperAdmin's autocomplete does above its preload threshold | [Model view](https://aminalaee.github.io/sqladmin/configurations/#form-options) |
 | `SupplierView`, `WarehouseView`, `MovementView` `column_list` | their own columns | all columns | Registered so the relations render as links, as in HyperAdmin | [Model view](https://aminalaee.github.io/sqladmin/configurations/) |
 
 Known differences, recorded rather than hidden:
@@ -138,8 +140,111 @@ Known differences, recorded rather than hidden:
   own behaviour, not configurable).
 - Create is one request: the add form needs no server round trip before the save.
 
+## Serving the two WSGI baselines
+
+Flask-Admin and Django admin are synchronous WSGI applications; every other contender is ASGI.
+Both are served the same way: `apps/<tool>_app.py` wraps the WSGI application in `a2wsgi`'s
+`WSGIMiddleware`, and `run.py` starts it like every other app, with one uvicorn worker
+(`uvloop` + `httptools`). Each request runs on a thread of a pool of 15 threads.
+
+| Choice | Value | Why |
+|---|---|---|
+| Server | uvicorn, one worker, `a2wsgi.WSGIMiddleware` | The same process model, HTTP parser and event loop as the ASGI contenders, so the difference measured is the admin and its framework, not the HTTP server; one process for the CPU and memory sampler |
+| Threads | 15 | Concurrency of a synchronous app is its thread count. 15 is the connection ceiling the ASGI contenders get from SQLAlchemy's default pool (5 + 10 overflow): Flask-Admin gets the same pool, and Django one persistent connection per thread, so no tool may hold more database connections than another |
+| Driver | `psycopg` 3 (synchronous) | `asyncpg` is asynchronous only; psycopg 3 is Django's PostgreSQL driver and SQLAlchemy's synchronous one |
+
+Considered and not chosen: gunicorn with one `gthread` worker and 15 threads, the deployment
+both projects' docs show first. It would put a different HTTP server in front of two of the six
+tools, and its sync request parsing would be measured as part of their numbers. Django under
+uvicorn as ASGI was not chosen either: the admin's views are synchronous, and Django runs them
+one at a time in a single thread under ASGI (`sync_to_async(thread_sensitive=True)`), which
+would measure that adapter rather than the admin.
+
+## Flask-Admin 2.2.1
+
+App: [`flask_admin_app.py`](flask_admin_app.py). Pins: [`../envs/flask_admin.txt`](../envs/flask_admin.txt).
+
+| Setting | Value | Default | Why | Docs |
+|---|---|---|---|---|
+| Login | Flask-Login; `is_accessible()` on every view; a login view on the `AdminIndexView` at `/admin/login/`; one user row in `flask_admin_user`, Argon2 check | none (admin public) | Flask-Admin leaves authentication to the application and shows this shape with Flask-Login | [Authentication](https://flask-admin.readthedocs.io/en/latest/introduction/#authorization-permissions) |
+| `ModelView(model, db)` | Flask-SQLAlchemy's `db` over the shared models | none (required) | The documented, preferred session argument; SQLAlchemy's default pool (5 + 10) | [SQLAlchemy backend](https://flask-admin.readthedocs.io/en/latest/api/mod_contrib_sqla/) |
+| `form_base_class` | `SecureForm` | `BaseForm` (no CSRF) | CSRF protection on every form, as the docs advise; the token is the login page's and goes in the `csrf_token` field | [CSRF](https://flask-admin.readthedocs.io/en/latest/advanced/#enabling-csrf-protection) |
+| `ProductView.column_list` | the shared columns | all columns | Same columns for every tool | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+| `ProductView.column_default_sort` | `"id"` | none (no `ORDER BY`) | Without it the pages are not stable; the other tools order by id | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+| `ProductView.column_sortable_list` | id, SKU, price, created on | every list column | Same sortable columns as the other tools | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+| `ProductView.column_searchable_list` | `("name",)` | none (no search) | Same searchable column | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+| `ProductView.column_filters` | `supplier_id`, `created_on` | none | The two filters of the method; the date range is the "between" operation, inclusive | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+| `ProductView.named_filter_urls` | `True` | `False` | Filters in the URL by name (`flt0_supplier_id_equals`) instead of position; no effect on the work per request | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+| `ProductView.page_size` | `25` | `20` | Page size of the method | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+| `ProductView.simple_list_pager` | `True` | `False` | Documented fast option: the list runs no `count(*)` and shows previous and next only | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+| `ProductView.can_view_details` | `True` | `False` | The detail function needs the details page | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+| `ProductView.form_ajax_refs` | `supplier` by name | none (a `<select>` of every supplier) | Documented option for a relation to a large table: the form loads the chosen supplier, not all 600, as HyperAdmin's autocomplete does | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_contrib_sqla/) |
+| `SupplierView`, `WarehouseView`, `MovementView` `column_list` | their own columns | all columns | Registered as in the other tools | [Model views](https://flask-admin.readthedocs.io/en/latest/api/mod_model/) |
+
+Known differences, recorded rather than hidden:
+
+- The search is Flask-Admin's own SQL, `CAST(name AS VARCHAR) ILIKE '%term%'` (Starlette-Admin
+  sends the same cast). The cast changes nothing for a `VARCHAR` column: `EXPLAIN` shows the
+  shared trigram index serving it, as for a bare `name ILIKE`.
+- `column_auto_select_related` (on by default) loads the supplier in the list query.
+- Flask-Login reads the signed-in user's row on every request (its `user_loader`).
+- Delete is the list's delete button (`POST /admin/product/delete/`, field `id`). It redirects
+  whether or not it deleted, so only the correctness check (which reads the database) can tell.
+- With `simple_list_pager` the list shows no total, as the option documents.
+
+## Django admin 6.1.3
+
+App: [`django_admin_app.py`](django_admin_app.py), models and admin in
+[`django_bench/`](django_bench/). Pins: [`../envs/django_admin.txt`](../envs/django_admin.txt).
+
+The models are unmanaged (`managed = False`) Django models of the seeded tables, as
+`inspectdb` writes them (`ForeignKey(..., DO_NOTHING)`), with the indexes of `models.INDEXES`
+declared in `Meta`. Django does not create or migrate them; the seed's index check covers the
+database. `migrate` creates Django's own tables (users, permissions, content types, the admin
+log) at start-up.
+
+| Setting | Value | Default | Why | Docs |
+|---|---|---|---|---|
+| `DEBUG` | `False` | `True` in a new project | Production setting | [Deployment checklist](https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/) |
+| `DATABASES["default"]["CONN_MAX_AGE"]` | `None` (persistent) | `0` (a connection per request) | Documented production option: each request thread keeps its connection | [Persistent connections](https://docs.djangoproject.com/en/6.1/ref/databases/#persistent-connections) |
+| `SESSION_ENGINE` | `signed_cookies` | `db` (a session row read per request) | The session store of every other contender (a signed cookie); documented | [Sessions](https://docs.djangoproject.com/en/6.1/topics/http/sessions/#using-cookie-based-sessions) |
+| `PASSWORD_HASHERS` | `Argon2PasswordHasher` subclass at argon2-cffi's default cost | PBKDF2 | Same hash and cost as every other contender; Django documents both the Argon2 hasher and subclassing it to set the cost | [Password management](https://docs.djangoproject.com/en/6.1/topics/auth/passwords/#using-argon2-with-django) |
+| Login | the admin's own login page, one superuser | same | Login on | [Admin site](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/) |
+| `ProductAdmin.list_display` | the shared columns | `__str__` | Same columns for every tool | [ModelAdmin options](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/#modeladmin-options) |
+| `ProductAdmin.list_select_related` | `("supplier",)` | `False` (which also joins the foreign keys of `list_display`) | Stated explicitly, as for HyperAdmin | [ModelAdmin options](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/#modeladmin-options) |
+| `ProductAdmin.ordering` | `("id",)` | `-pk` | The default order of the method (id ascending) | [ModelAdmin options](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/#modeladmin-options) |
+| `ProductAdmin.search_fields` | `("name__ilike",)` with a custom `ilike` lookup | `()` (no search) | See below: Django's `icontains` cannot use the shared index | [search_fields](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/#django.contrib.admin.ModelAdmin.search_fields), [Custom lookups](https://docs.djangoproject.com/en/6.1/howto/custom-lookups/) |
+| `ProductAdmin.list_filter` | `supplier`, `created_on` | none | The two filters of the method; the date range is sent as the date filter's own `created_on__gte` / `created_on__lt` parameters | [list_filter](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/filters/) |
+| `ProductAdmin.list_per_page` | `25` | `100` | Page size of the method | [ModelAdmin options](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/#modeladmin-options) |
+| `ProductAdmin.show_full_result_count` | `False` | `True` | Documented fast option: a filtered list does not count the whole table a second time | [ModelAdmin options](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/#django.contrib.admin.ModelAdmin.show_full_result_count) |
+| `ProductAdmin.autocomplete_fields` | `("supplier",)` | none (a `<select>` of every supplier) | Documented option for a relation to a large table, as HyperAdmin's autocomplete | [autocomplete_fields](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/#django.contrib.admin.ModelAdmin.autocomplete_fields) |
+| `SupplierAdmin.search_fields` | `("name",)` | `()` | Required by the supplier autocomplete | [autocomplete_fields](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/#django.contrib.admin.ModelAdmin.autocomplete_fields) |
+| `MovementAdmin.raw_id_fields` | `("product",)` | none | A product `<select>` would hold the whole main table | [raw_id_fields](https://docs.djangoproject.com/en/6.1/ref/contrib/admin/#django.contrib.admin.ModelAdmin.raw_id_fields) |
+
+The search lookup. On PostgreSQL Django's default `icontains` is
+`UPPER(name::text) LIKE UPPER('%term%')`, and the shared `pg_trgm` index is on `name`, so that
+query reads the whole table. Giving Django an extra `UPPER(name)` index would break "the same
+indexes for every contender"; instead the app registers a documented custom lookup, `ilike`,
+which sends `name ILIKE '%term%'` (same rows, same escaping), the SQL HyperAdmin and SQLAdmin
+send. Without it Django would be handicapped by a missing index the others do not need.
+
+Known differences, recorded rather than hidden:
+
+- Detail is the change page (`/admin/bench/product/<id>/change/`): Django admin shows a
+  superuser the form, and has no separate read-only page for one.
+- Delete posts the confirmation page's "Yes, I'm sure" (`post=yes`), one request like the other
+  tools; Django still collects the related objects before it deletes.
+- Every add, change and delete also writes a row to `django_admin_log` (Django's audit log, not
+  configurable).
+- The supplier filter in the sidebar lists the 600 suppliers on every list page
+  (`RelatedFieldListFilter`, the default).
+- The list runs an exact `count(*)` (Django's paginator); `show_full_result_count = False` only
+  drops the second, unfiltered count.
+- CSRF: Django rotates the token at sign-in, so the load script reads it from the `csrftoken`
+  cookie before every request and sends it in `X-CSRFToken`, as Django's docs show for scripts.
+- `AuthenticationMiddleware` reads the signed-in user's row on every request.
+
 ## Not built
 
-- **Flask-Admin, Django admin**: planned in the method, not built yet.
 - **FastAPI Admin (Tortoise), Piccolo Admin**: the second lane of the method, on their own ORMs.
 - **FastAPI Amis Admin**: excluded by the owner's decision.

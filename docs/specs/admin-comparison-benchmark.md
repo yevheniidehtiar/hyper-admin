@@ -85,8 +85,8 @@ Scenario: a busy machine refuses to measure
 | SQLAlchemy | SQLAdmin | Built (`apps/sqladmin_app.py`), pinned at 0.32.0 |
 | SQLAlchemy | Starlette-Admin | Built (`apps/starlette_admin_app.py`), pinned at 1.0.4; no foreign-key filter |
 | SQLAlchemy | FastAdmin | Built (`apps/fastadmin_app.py`), pinned at 0.10.0; measured through its JSON API; date filter, detail, edit and delete fail on PostgreSQL + `asyncpg` (`apps/CONFIG.md`) |
-| Baseline | Flask-Admin | Planned: the tool many users migrate from |
-| Baseline | Django admin | Planned: the reference most users know; its own ORM over the same tables |
+| Baseline | Flask-Admin | Built (`apps/flask_admin_app.py`), pinned at 2.2.1: the tool many users migrate from; WSGI |
+| Baseline | Django admin | Built (`apps/django_admin_app.py`, `apps/django_bench/`), pinned at 6.1.3: the reference most users know; unmanaged Django models of the same tables; WSGI |
 | Second lane | FastAPI Admin (Tortoise ORM) | Documented, not built now: own ORM, same table definitions |
 | Second lane | Piccolo Admin (Piccolo ORM) | Documented, not built now: own ORM, same table definitions |
 
@@ -184,7 +184,17 @@ same machine.
   measured action.
 - Each function runs twice and the second run counts (the first warms the caches), the
   convention of `scripts/loadtest_scale.py`.
-- One uvicorn worker per app, SQLAlchemy's default pool, `asyncpg`.
+- One uvicorn worker per app, SQLAlchemy's default pool, `asyncpg` (the WSGI baselines: see the
+  note below).
+- Methodology note, the WSGI baselines: Flask-Admin and Django admin are synchronous WSGI apps.
+  They run in the same single uvicorn worker behind `a2wsgi`'s `WSGIMiddleware`, each request on
+  a thread of a pool of 15: the connection ceiling of SQLAlchemy's default pool (5 + 10) that
+  the ASGI tools get, so no tool may hold more database connections than another. Flask-Admin
+  uses that same pool and Django one persistent connection per thread (`CONN_MAX_AGE=None`),
+  both through `psycopg` 3, since `asyncpg` has no synchronous API. This keeps the HTTP server,
+  parser and event loop identical for all six tools; gunicorn (`gthread`) would have put a
+  different server in front of two of them, and Django under ASGI runs synchronous views one at
+  a time. Details in `apps/CONFIG.md`.
 - Page size 25 everywhere (a tool without 25 uses its nearest setting, written in `CONFIG.md`).
 - Login on for every tool; the cost of the session check is part of the number.
 
@@ -194,6 +204,9 @@ same machine.
   default and a fast option (a count estimate, a disabled total, an index), the fast option is
   used and listed in `CONFIG.md`.
 - Same columns in the list, same searchable column, same filters where the tool has them.
+- No tool is handicapped by the shared indexes: every search must be SQL the `pg_trgm` index
+  serves (checked with `EXPLAIN`; Django needs a custom `ILIKE` lookup for it), and the 600-row
+  supplier relation loads lazily in every product form, as HyperAdmin does by default.
 - Passwords are hashed with Argon2 by every tool that leaves hashing to the application, so
   sign-in compares like with like.
 
@@ -255,3 +268,6 @@ No migration required: nothing in the library changes.
 | Correctness check before the load | A wrong fast answer must not win | Status codes only |
 | One virtualenv per tool from pinned files | The tools' pins conflict | One shared environment |
 | Flask-Admin and Django admin as baselines | The tools most users know or migrate from | SQLAlchemy-lane tools only |
+| WSGI baselines in uvicorn through `a2wsgi`, 15 threads | Same server stack and process model for every tool; 15 threads match the 15-connection ceiling of the async tools' pool | gunicorn with one `gthread` worker; Django as ASGI (serialises sync views) |
+| Django searches with a custom `ILIKE` lookup | Its default `icontains` is `UPPER(name::text) LIKE ...`, which the shared trigram index cannot serve; an extra index for one tool would break "same indexes" | Django's `icontains` on a sequential scan; an `UPPER(name)` trigram index for Django only |
+| Large foreign keys load lazily in every form | HyperAdmin's default autocomplete loads only the chosen supplier; SQLAdmin (`form_ajax_refs`), Flask-Admin (`form_ajax_refs`) and Django (`autocomplete_fields`) document the same fast option | Each tool's default `<select>` of all 600 suppliers |

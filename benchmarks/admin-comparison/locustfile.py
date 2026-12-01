@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import os
 import random
-import re
 import time
 from pathlib import Path
 from typing import Any
@@ -54,11 +53,15 @@ class AdminUser(HttpUser):
     def on_start(self) -> None:
         global _ready  # noqa: PLW0603 - per-process counter shared by all users
         self.rng = random.Random()  # noqa: S311 - load shape, not security
+        self.token = ""  # the CSRF token, set at sign-in
         if FUNCTION != "sign_in" and not self._sign_in("_sign in"):
             raise StopUser
         _ready += 1
 
     def _send(self, call: Call, name: str) -> bool:
+        if TOOL.csrf_cookie is not None and TOOL.csrf_header is not None:
+            self.client.headers[TOOL.csrf_header] = TOOL.csrf_token("", self.client.cookies)
+        call = TOOL.with_csrf(call, self.token)
         with self.client.request(
             call.method,
             call.path,
@@ -81,12 +84,10 @@ class AdminUser(HttpUser):
     def _sign_in(self, name: str) -> bool:
         self.client.cookies.clear()
         page = self.client.get(TOOL.login_path, name=name)
-        token = ""
-        if TOOL.csrf_pattern is not None and TOOL.csrf_header is not None:
-            match = re.search(TOOL.csrf_pattern, page.text)
-            token = match.group(1) if match else ""
-            self.client.headers[TOOL.csrf_header] = token
-        return self._send(TOOL.login(USERNAME, PASSWORD, token), name)
+        self.token = TOOL.csrf_token(page.text, self.client.cookies)
+        if TOOL.csrf_header is not None:
+            self.client.headers[TOOL.csrf_header] = self.token
+        return self._send(TOOL.login(USERNAME, PASSWORD, self.token), name)
 
     @task
     def run_function(self) -> None:
