@@ -44,8 +44,9 @@ no code in `src/` changes with this document.
 - A per-backend compilation of `FilterCondition`, search, ordering and keyset predicates (§5).
 - Optimistic concurrency on each backend (§6).
 - Adapter selection and third-party registration, including backend connections (§7).
-- A staged change plan with zero behaviour change for `SQLModelAdapter`, `SQLAlchemyAdapter` and any
-  third-party `BaseAdapter` subclass written against 1.x (§8).
+- A staged change plan with zero behaviour change for `SQLModelAdapter` and any third-party `BaseAdapter` subclass
+  written against 1.x (including subclasses of the built-in adapters), and for `SQLAlchemyAdapter` apart from one
+  added startup log line in cursor mode (§3.3, §8).
 - A recommendation on the MongoDB scope (§9), and the risks and CI plan (§10).
 
 ## Non-Goals
@@ -72,6 +73,45 @@ Scenario: a third-party adapter written for 1.x keeps working
   When  it is registered and its list, detail and form pages are opened
   Then  the pages render as they do on 1.x
   And   its capabilities resolve to the legacy profile
+  And   no capability-driven startup check runs for it
+
+Scenario: an undeclared 1.x adapter that overrides estimate_row_count keeps estimated totals
+  Given a BaseAdapter subclass with no capabilities declaration that overrides estimate_row_count
+  And   the model admin sets count_estimate_threshold below the estimate it returns
+  When  the list page loads
+  Then  the total is the estimate, shown with the "≈" label, as on 1.x
+  And   no startup warning about estimated counts is logged
+
+Scenario: a subclass of a built-in adapter that adds keyset pagination keeps it
+  Given a subclass of SQLAlchemyAdapter that overrides list_paginated and declares no capabilities
+  And   the model admin sets pagination_mode="cursor"
+  When  the admin starts and the list page loads
+  Then  no keyset startup warning is logged
+  And   the subclass's list_paginated serves the page with a cursor
+
+Scenario: default bulk create through the routed adapter fires per-row events and hooks
+  Given an adapter without a native create_many, wrapped by EventEmittingAdapter and the hook wrapper
+  When  create_many() is called on the routed adapter with three rows
+  Then  on_before_adapter_call and on_after_adapter_call fire once with op="create_many"
+  And   they also fire three times with op="create"
+  And   three realtime "created" events are scheduled
+
+Scenario: native bulk create through the routed adapter fires one bulk event and one hook pair
+  Given an adapter that overrides create_many, wrapped by EventEmittingAdapter and the hook wrapper
+  When  create_many() is called on the routed adapter with three rows
+  Then  on_before_adapter_call and on_after_adapter_call fire once with op="create_many"
+  And   one realtime "bulk_created" event is scheduled
+
+Scenario: inlines on an adapter that cannot list inline children are rejected at startup
+  Given a declared adapter that does not override inline_child_pks
+  And   the model admin configures inlines
+  When  the admin starts
+  Then  a ValueError names the model and the inline
+
+Scenario: a report on a model that is not SQLAlchemy-mapped is rejected at startup
+  Given the hyperadmin-reports plugin and a ReportView over a Tortoise model
+  When  the admin starts
+  Then  a ValueError says reports support SQLAlchemy-mapped models only
 
 Scenario: a capability the backend lacks is hidden, not broken
   Given an adapter whose capabilities declare relation_filters=False
@@ -84,18 +124,32 @@ Scenario: cursor pagination on a backend without keyset support
   And   the model admin sets pagination_mode="cursor"
   When  the admin starts
   Then  one warning is logged at startup
-  And   the list is served with page numbers
+  And   the list is served as offset pages through the BaseAdapter.list_paginated fallback
 
 Scenario: a uniqueness violation on a non-SQL backend becomes a field error
   Given an adapter that raises UniqueViolation(field="number") on create
   When  the create form is submitted with a duplicate number
   Then  the form is re-rendered with "Number already exists." under the field
 
-Scenario: a third party registers a backend with its connection
-  Given adapter_registry.register(DocumentBase, MyDocAdapter, client=client)
+Scenario: a third party passes a backend connection per Admin
+  Given Admin(engine=sql_engine, adapter_kwargs={DocumentBase: {"client": client}})
+  And   MyDocAdapter registered for DocumentBase with requires_sql_session=False
   When  a DocumentBase model is registered with the admin
-  Then  its adapter is constructed with client=client
+  Then  its adapter is constructed with client=client and with neither engine nor session_factory
   And   for_model() carries client=client to related-model adapters
+  And   saved views for that model still use sql_engine
+
+Scenario: two Admin instances use two different backend connections
+  Given admin_a with adapter_kwargs={DocumentBase: {"client": client_a}}
+  And   admin_b with adapter_kwargs={DocumentBase: {"client": client_b}}
+  When  the same DocumentBase model is registered with both
+  Then  admin_a's adapter holds client_a and admin_b's adapter holds client_b
+
+Scenario: a list page with a dangling MongoDB reference still renders
+  Given an Invoice document whose customer reference points to a deleted Customer
+  When  the Invoice list page and that Invoice's detail page load
+  Then  both answer 200
+  And   the customer cell renders as a missing reference
 ```
 
 ---
@@ -117,7 +171,7 @@ Line numbers are from `develop` at the time of writing. "Seam" names the section
 | `core/adapters.py:366-380` | `estimate_row_count`, `estimates_row_count` | Docstring and callers assume "planner statistics"; contract is neutral (raise `NotImplementedError` = unknown). | Capability `estimated_count` (§3) |
 | `core/adapters.py:382-449` | `_cached_count`, `_estimated_total`, `total_is_estimate` | Neutral. | No change |
 | `core/adapters.py:494-551` | `get_queryset`, `set_queryset_filter`, `_resolve_queryset_filters` | Neutral (equality dict). | No change |
-| `core/adapters.py:553-603` | `ensure_inline_rows_owned`, `inline_child_pks` | Neutral, but "child FK column equals parent pk" assumes a foreign-key column on the child. In MongoDB a child either holds a reference id (same model) or is embedded (no own pk). | Relation kind `embedded` excluded from inlines (§4.3) |
+| `core/adapters.py:553-603` | `ensure_inline_rows_owned`, `inline_child_pks` | Neutral, but "child FK column equals parent pk" assumes a foreign-key column on the child. In MongoDB a child either holds a reference id (same model) or is embedded (no own pk). The default `inline_child_pks` returns `set()`, so on an adapter that does not override it every edit of an existing child is a 404. | Relation kind `embedded` excluded from inlines (§4.3); startup check for inlines (§3.3) |
 | `core/adapters.py:651-701` | `list_paginated` default | Neutral; falls back to `list()` with a `KeysetFallbackWarning`. | Capability `keyset_pagination` (§3) |
 | `core/adapters.py:772-799` | `get_choices` docstring | "ILIKE match on string columns". | Docs reworded; per-backend search (§5.3) |
 
@@ -136,7 +190,7 @@ Line numbers are from `develop` at the time of writing. "Seam" names the section
 | `adapters/introspection.py:155-202` | `datetime_kind` | `DateTime(timezone=True)`, `TypeDecorator.impl`, sqlmodel `UTCDateTime`. | Per-backend override of `BaseAdapter.datetime_kind` |
 | `adapters/introspection.py:205-239` | `coerce_column_value` | Takes a mapper; `mapper.columns`. Value coercion itself is neutral (`core.filtering.coerce_filter_value`). | Neutral variant keyed by annotation (§5.2) |
 | `adapters/schema.py:1-239` | `is_sqlalchemy_mapped`, `build_sqlalchemy_schema` | Builds a Pydantic class from a SQLAlchemy mapper. Registered in `schema_registry`. | Pattern reused: one builder per backend (§4.1) |
-| `adapters/registry.py:10-37` | `AdapterRegistry.find_adapter_for_model` | Walks the model MRO **and the metaclass MRO** (for `DeclarativeMeta`). Neutral by design; stores a class only, no connection. | `register(..., **adapter_kwargs)` (§7) |
+| `adapters/registry.py:10-37` | `AdapterRegistry.find_adapter_for_model` | Walks the model MRO **and the metaclass MRO** (for `DeclarativeMeta`). Neutral by design; a module-level singleton that stores a class only, no connection. | Unchanged; connections go per Admin (`Admin(adapter_kwargs=...)`, §7.2) |
 | `adapters/sqlalchemy.py`, `adapters/sqlmodel.py` | both adapters | Entirely SQLAlchemy (`select`, `func.count`, `and_`/`or_`, `session.get/add/commit/refresh/delete`, `.unique().scalars()`, `tuple_`, `literal`, `inspect(model).relationships`, `__table__`). | Unchanged |
 
 ### 1.3 Outside `adapters/`: code that reads the mapper or SQLAlchemy errors
@@ -150,26 +204,40 @@ These are the lines that make a new adapter "need `core/` changes" today. Each o
 | `core/introspection.py:166-236` | `infer_list_display`, `infer_search_fields`, `infer_list_filter` | Built on `get_field_metadata`; `routing.py:437-456` swallows their exception and leaves the list with no default columns, search or filters. | Same |
 | `core/introspection.py:239-280` | `discover_sqlmodel_models` | Walks `SQLModel.__subclasses__()` and `__table__`. Used by auto-discovery only. | Out of scope (auto-discovery stays SQLModel) |
 | `core/fields.py:21-29, 111-157` | `_inspect_orm_field` | `sa_inspect(model_cls)`; `FileType`/`ImageType` column types; `mapper.relationships` (`uselist` → multi-select); `col.foreign_keys` → FK select. Decides whether a field renders as a select. | `ModelIntrospector.relations` / `file_fields` (§4.3) |
-| `core/discovery.py:5, 123-136` | `build_filter_metadata` (FK branch) | `sa_inspect(model).relationships`, `rel.mapper.class_`, `fk_col.foreign_keys`, `r.local_columns`. Builds relation filters. | `BaseAdapter.relations()` + capability `relation_filters` |
+| `core/discovery.py:5, 123-136` | `build_filter_metadata` (FK branch) | `sa_inspect(model).relationships`, `rel.mapper.class_`, `fk_col.foreign_keys`, `r.local_columns`. Builds relation filters. The function already receives the adapter (it calls `adapter.for_model(target)`). | `relations_of(adapter)` (§4.3, stage 3) + capability `relation_filters` |
 | `core/sensitive.py:94-102` | `sensitive_field_names` | Adds `sa_inspect(model).columns` keys (columns not exposed as Pydantic fields). Wrapped in `try/except`, so harmless for other backends. | `ModelIntrospector.field_names` (optional) |
 | `core/concurrency.py:53-58` | `_field_names` | Adds `model.__table__.columns`. `getattr(..., None)` guarded, so harmless. | No change needed |
 | `core/display.py:7-8, 130, 146` | `get_display_name` | Stops the `__str__` MRO walk at `SQLModel`; catches `SQLAlchemyError` from a lazy load on a closed session. Harmless for other backends; ODMantic/Beanie models subclass `BaseModel`, which is already in the stop list. | No change needed |
 | `core/registry.py:5, 97` | `SiteRegistry.register` | Imports `hyperadmin.adapters.registry` (a `core` → `adapters` import the constitution forbids; pre-existing). | Noted; not changed by this work |
-| `views/dynamic/base.py:282-292` | `_fk_to_relation` | `adapter.inspector.relationships`, `rel.local_columns`. | `BaseAdapter.relations()` |
+| `views/dynamic/base.py:282-292` | `_fk_to_relation` | `adapter.inspector.relationships`, `rel.local_columns`. | `relations_of(adapter)` (§4.3) |
 | `views/dynamic/base.py:321-329` | `_relation_targets` | `adapter.inspector.relationships`, `rel.mapper.class_`. | Same |
 | `views/dynamic/inline.py:80-93` | `_many_to_one_targets` | `rel.direction.name == "MANYTOONE"`, `rel.local_columns`. | Same |
-| `views/dynamic/relations.py:475-489` | `_source_relation_name` | `sa_inspect(source_model)`, `NoInspectionAvailable`. | Same |
-| `views/dynamic/list_view.py:12-14, 66-67` | `_read_path` | `sa_inspect(value)`, `InstanceState.unloaded`: skips a relation hop the query did not load (avoids a lazy load on a closed session). | `BaseAdapter.is_loaded(obj, attr)` (§4.4) |
+| `views/dynamic/relations.py:475-489` | `_source_relation_name` | `sa_inspect(source_model)`, `NoInspectionAvailable`. Inspects the popup's **source** model, a different registered model from `self.adapter.model`, so a per-adapter hook cannot answer it. | `introspector_for(source_model).relations(source_model)`; no introspector registered → `None` (today's `NoInspectionAvailable` branch) |
+| `views/dynamic/list_view.py:12-14, 66-67` | `_read_path` | `sa_inspect(value)`, `InstanceState.unloaded`: skips a relation hop the query did not load (avoids a lazy load on a closed session). | `BaseAdapter.is_attribute_loaded(obj, attr)` (§4.4) |
+| `views/dynamic/saved_views.py:28-31` | `SavedViewsMixin._saved_views` | Builds `SavedViewService` from `getattr(self.adapter, "engine")` and `self.adapter.session_factory`. Saved views are HyperAdmin's own SQL tables, so this reads the *Admin's* SQL connection through the adapter. A non-SQL adapter holds no SQL engine (§7.2). | Read the Admin's `engine` / `session_factory` (the view already reaches the admin through the request scope), never the adapter's |
 | `views/dynamic/list_view.py:527` | list handler | `except SQLAlchemyError` → "missing table" banner via `_is_missing_table_error`. | `AdapterError` family (§2.3) |
 | `views/dynamic/helpers.py:10, 59-61, 83-100` | `_is_missing_table_error`, `_integrity_error_to_field_errors` | Regexes over SQLite / PostgreSQL error text. | `UniqueViolation` (§2.3) |
 | `views/dynamic/create.py:169`, `update.py:262, 298`, `relations.py:416` | create / update / popup create | `except IntegrityError`. | Same |
 | `views/dynamic/palette_search.py:67`, `saved_views.py:92`, `views/nav_pins.py:52-139` | palette record search, saved views, nav pins | `except SQLAlchemyError`. Saved views and nav pins are HyperAdmin's own SQL tables (stay SQL); palette search lists any registered model. | Palette: `AdapterError`; the other two unchanged |
-| `views/forms.py:145` | `PydanticForm` | `__sqlmodel_relationships__` hides relationship attributes from the form. Neutral for others (attribute absent). | `relations()` names hidden too (§4.3) |
+| `views/forms.py:145` | `PydanticForm` | `__sqlmodel_relationships__` hides relationship attributes from the form. Neutral for others (attribute absent). | names in `introspector_for(model).relations(model)` hidden too (§4.3) |
 | `routing.py:12, 117, 423` | `create_admin_router` | Annotated `type[SQLModel]`; behaviour is neutral. | Annotation widened to `type` (no runtime change) |
+| `routing.py:155-158` | adapter construction | Always passes the Admin's `engine`, plus `session_factory` when the Admin has one. A non-SQL adapter would receive the SQL connection. | §7.2: `requires_sql_session=False` adapters get only their own kwargs |
+| `core/adapters.py:460-477` | `BaseAdapter.for_model` | Re-passes `self.engine` and `self.session_factory`. | §7.2: re-passes the adapter's own backend kwargs instead |
+| `realtime/emitting.py:89-138` | `EventEmittingAdapter` | Not SQL-specific, but a proxy routing installs around every adapter (`routing.py:174`). It overrides only `create`, `update`, `delete`, `save_inline_rows` and forwards everything else to the inner adapter through `__getattr__`. A new write method (`create_many`) or `atomic()` would bypass it: no realtime events. | §3.2: the proxy intercepts `create_many` and `atomic` |
+| `core/plugins.py:520-590` | `_AdapterHookWrapper`, `_HOOKED_ADAPTER_METHODS` | The second proxy (`routing.py:176-181`, outermost). Hooks only the names in `_HOOKED_ADAPTER_METHODS`; other attributes are forwarded unhooked. A default `create_many` that loops `self.create()` runs on the inner adapter, so neither proxy sees the per-row writes. | §3.2: `create_many` added to the hooked methods; the default loops through the outermost proxy |
 
-**Count.** 11 modules outside `adapters/` reach into SQLAlchemy for adapter-facing behaviour (the auth, permissions,
-saved-views and nav-pins modules also import it, for HyperAdmin's own tables, which stay SQL). Every one of them
-has a single seam below.
+**Count.** 11 modules outside `adapters/` reach into SQLAlchemy for adapter-facing behaviour, plus `saved_views.py`,
+which reads the Admin's SQL connection through the adapter (the auth, permissions and nav-pins modules also import
+SQLAlchemy, for HyperAdmin's own tables, which stay SQL). The two adapter proxies are not SQL-specific but must learn
+the new write methods. Every row has a single seam below. First-party plugins are in §1.4.
+
+### 1.4 First-party plugins
+
+| File:line | Symbol | Why it is SQL-specific | Seam / scope |
+|---|---|---|---|
+| `plugins/hyperadmin-reports/src/hyperadmin_reports/view.py:38-54, 210, 313, 390` | `ReportView` query building | Builds raw SQLAlchemy statements on the registered model's columns: `select(*dims, *aggs)` with `GROUP BY`, `select(func.min(col), func.max(col))` for the period bounds, `select(target).where(pk_column.in_(ids))` for drill-down labels; reads `inspect(model)` for the mapper. A report on a Tortoise or ODMantic model fails on the first query. | **SQLAlchemy-mapped models only.** Aggregation is a separate engine per backend (`GROUP BY` vs `$group`), out of scope for this epic. The plugin checks every registered `ReportView` when it mounts (`on_register` / `build_router`) with `hyperadmin.adapters.schema.is_sqlalchemy_mapped(report.model)` and raises `ValueError("report <slug>: reports support SQLAlchemy-mapped models only")`, instead of a 500 per request. A Tortoise model on the same PostgreSQL database is still refused: it is not mapped. |
+| `plugins/hyperadmin-reports/src/hyperadmin_reports/admin_context.py:13, 33` | report session | `async_sessionmaker(admin.engine)`: the Admin's SQL engine (which may be `None` on a `session_factory`-only Admin, today's behaviour). Correct for mapped models; it never touches a backend handle. | Unchanged; covered by the startup check above |
+| `plugins/hyperadmin-logfire/src/hyperadmin_logfire/sql_spans.py`, `instrument.py:54-72` | SQL spans | SQLAlchemy cursor events on `admin.engine`. They trace HyperAdmin's own tables and SQL adapters only. | **SQL only, by design.** `adapter_spans.py` instruments adapter calls through `on_before/after_adapter_call` and is backend-neutral, so Tortoise and MongoDB models get adapter-level spans (with `op="create_many"` once §3.2 lands) and no statement-level spans. The st-orm-04 guide says so; driver-level spans (Tortoise / PyMongo command monitoring) are a follow-up story, not part of this epic |
 
 ---
 
@@ -236,27 +304,64 @@ class AdapterCapabilities:
     bulk_insert: bool = False         # create_many() has a native batch path
     text_search: bool = True          # list(search=...) does substring search
     transactions: bool = False        # atomic() groups several writes
+    inlines: bool = True              # inline_child_pks() lists a parent's children
+
+#: What an undeclared (1.x) adapter resolves to. NOT the dataclass defaults: every flag a 1.x
+#: adapter could honour through an existing optional hook is True, so nothing it does today is
+#: switched off; the runtime fallbacks (KeysetFallbackWarning, NotImplementedError from
+#: estimate_row_count) keep deciding per request, exactly as on 1.x.
+LEGACY_CAPABILITIES = AdapterCapabilities(
+    keyset_pagination=True, estimated_count=True, relation_filters=True, occ=True,
+    bulk_insert=False, text_search=True, transactions=False, inlines=True,
+)
 
 class BaseAdapter(ABC):
     capabilities: ClassVar[AdapterCapabilities | None] = None
 ```
 
-`capabilities = None` means "undeclared": `capabilities_of(adapter)` then returns `LEGACY_CAPABILITIES`, the
-profile that reproduces 1.x behaviour exactly (it is the dataclass defaults above: everything the views do today
-stays on; keyset and estimate already degrade through `KeysetFallbackWarning` and `NotImplementedError`). A
-third-party subclass that never heard of capabilities therefore sees no change.
+**Undeclared adapters.** `capabilities = None` (inherited from `BaseAdapter` itself) means "undeclared":
+`capabilities_of(adapter)` returns `LEGACY_CAPABILITIES`, and `capabilities_declared(adapter)` is False. Two rules
+make 1.x behaviour hold for them, each enough on its own:
+
+1. **Every capability-driven startup check in §3.3 runs only when `capabilities_declared(adapter)` is True.** An
+   undeclared adapter gets no startup warning, no rewritten option and no startup `ValueError`.
+2. `LEGACY_CAPABILITIES` is a profile of its own (above), not the dataclass defaults: `keyset_pagination` and
+   `estimated_count` are True, so code that reads the resolved flags (templates, docs) also sees today's
+   behaviour. A 1.x subclass that overrides `estimate_row_count` keeps its estimated totals, because
+   `_estimated_total` (`core/adapters.py:428-445`) keeps calling it; one that does not override it keeps exact
+   counts through the same `NotImplementedError` as today.
+
+**Per-class resolution (inheritance).** `capabilities` is a `ClassVar`, so a subclass inherits its parent's
+declaration. That is wrong when the subclass changes the method a flag describes: a 1.x subclass of
+`SQLAlchemyAdapter` that overrides `list_paginated` with a real keyset query would inherit `keyset_pagination=False`.
+`capabilities_of` therefore resolves per class:
+
+- Find the nearest class in `type(adapter).__mro__` whose own `__dict__` holds `capabilities` (the *declaring
+  class*). If that is `BaseAdapter`, the adapter is undeclared (rules above).
+- For each **method-backed flag**, if the method is defined in a class that comes *before* the declaring class in
+  the MRO (a subclass overrode it after the declaration), that flag takes its `LEGACY_CAPABILITIES` value and its
+  startup check is skipped. Method-backed flags: `keyset_pagination` → `list_paginated`, `estimated_count` →
+  `estimate_row_count`, `occ` → `update`, `bulk_insert` → `create_many`, `transactions` → `atomic`, `inlines` →
+  `inline_child_pks`.
+- `bulk_insert`, `transactions` and `inlines` are also **checked against the method**: a declared True whose method
+  is still `BaseAdapter`'s default resolves False (logged at debug). A flag can say "no" for a method that exists
+  (ODMantic `atomic()` on a standalone server), but it cannot claim a method that does not exist, so the flag and
+  the implementation cannot drift for these three.
+
+`capabilities_of` is computed once per adapter class and cached, not per request.
 
 Declared profiles:
 
 | Capability | `SQLModelAdapter` | `SQLAlchemyAdapter` | Tortoise (planned) | ODMantic (planned) |
 |---|---|---|---|---|
-| `keyset_pagination` | True | False (today's fallback) | True: `Q` expansion, verified (A.1.4) | True on `_id`; on other sorts via `$or` expansion (A.2.4) |
+| `keyset_pagination` | True | False (today's fallback) | True: `Q` expansion, verified (A.1.4) | **True for the `_id` sort only** (A.2.4). The `$or` expansion for other sort keys, and how it treats documents where the sort field is `null` or missing, was **not run in the spike**; until st-orm-03 tests it, `list_paginated` serves non-`_id` sorts through the offset fallback with `KeysetFallbackWarning` (§5.4) |
 | `estimated_count` | True (PostgreSQL only at runtime) | True (same) | True on PostgreSQL via raw `pg_class` query; SQLite counts exactly | True: `estimated_document_count()`, verified (A.2.6) |
 | `relation_filters` | True | True | True (FK equality; `customer__name` joins verified) | **False** across references: ODMantic raises `NotImplementedError("filtering across references is not supported")` (A.2.5). Equality on the reference id stays possible. |
-| `occ` | True | True | True: `filter(pk, version).update()` returns the row count, verified (A.1.5) | True: `find_one_and_update`, verified (A.2.7) |
+| `occ` | True | True | True: `filter(pk, version).update()` returns the row count, verified for scalar columns (A.1.5); M2M fields need a second step inside a transaction (§6) | True: `find_one_and_update`, verified (A.2.7) |
 | `bulk_insert` | False until the import epic adds `create_many` | False | True: `bulk_create` (returns `None`, objects keep `pk=None`, A.1.2) | True: `insert_many` on the collection (A.2.3) |
 | `text_search` | True | True | True (`icontains`) | True (escaped case-insensitive `$regex`, a collection scan: §5.3) |
 | `transactions` | False (one session per call today) | False | True: `in_transaction()`, verified (A.1.6) | Only on a replica set: a standalone server refuses (A.2.9) |
+| `inlines` | True | True | True: `inline_child_pks` = `Child.filter(<fk>_id=parent).values_list("pk")` | True for **reference** children: `inline_child_pks` = `find({<ref field>: parent_id}, {"_id": 1})` on the child collection (`_mongo.py`). Embedded children are never inlines (§4.3). Not run in the spike; st-orm-03 tests it |
 
 `estimated_count` stays a hint: the adapter still sets `estimates_row_count` per call, because PostgreSQL may answer
 with an exact count (never analysed) and SQLite always does.
@@ -267,19 +372,61 @@ Both get a default in `BaseAdapter` so no subclass has to implement them:
 
 | Method | Default | Used by |
 |---|---|---|
-| `async create_many(rows: list[dict]) -> int` | loops `create()` (hooks run per row) | import epic (dry-run then insert) when `bulk_insert` is False it shows "row by row" in the import preview |
+| `async create_many(rows: list[dict]) -> int` | loops `create()` once per row | import epic (dry-run then insert); when `bulk_insert` is False it shows "row by row" in the import preview |
 | `atomic() -> AbstractAsyncContextManager[None]` | a no-op context manager | import epic (all-or-nothing import); when `transactions` is False the import UI offers "stop at first error" only |
+
+Both are called only by the import epic's new code paths; no existing view calls them.
+
+**Behind the routing proxies.** Routing wraps every adapter in up to two delegating proxies (`routing.py:174-181`):
+`EventEmittingAdapter` (realtime events) and, outermost, `_AdapterHookWrapper` (plugin
+`on_before/after_adapter_call` hooks). Both forward unknown attributes to the inner adapter with `__getattr__`, so
+without changes `create_many` and `atomic` would run on the innermost adapter and bypass both. The proxies change
+in the same PR that adds the two methods:
+
+- A helper `unwrap_adapter(adapter)` follows the `_ha_inner` chain to the real adapter;
+  `has_native_create_many(adapter)` is `type(unwrap_adapter(adapter)).create_many is not BaseAdapter.create_many`.
+- `_HOOKED_ADAPTER_METHODS` gains `"create_many": "create_many"`. `_AdapterHookWrapper.create_many(rows)` fires
+  `on_before_adapter_call(op="create_many")`, then:
+  - **default path** (no native `create_many`): loops `await self.create(row)` on **itself**, the outermost proxy,
+    so every row also fires the `op="create"` hook pair and passes through `EventEmittingAdapter.create` (one
+    realtime `created` event per row). Through routing, the base default `create_many` is never reached.
+  - **native path**: calls the inner `create_many` once. `op="create"` hooks do not fire per row: the backend wrote
+    the rows in one call and does not return their keys (Tortoise `bulk_create` returns `None`, A.1.2). Plugins see
+    one `op="create_many"` pair with `rows` in the kwargs and the row count as the result.
+  - then `on_after_adapter_call(op="create_many")` in a `finally`, as for every hooked method.
+- `EventEmittingAdapter.create_many(rows)`: default path → loops its own `create` (per-row events); native path →
+  calls the inner `create_many` and schedules one event with a new `RealtimeAction.BULK_CREATED` (`pk=""`; the list
+  page reloads on it as on `created`). The enum member is an addition.
+- `atomic()`: `_AdapterHookWrapper` forwards it unhooked (it is not a data call). `EventEmittingAdapter.atomic()`
+  wraps the inner context manager and **buffers** the events scheduled inside the block: they are flushed when the
+  block exits normally and dropped when it raises, so a rolled-back import announces nothing.
+- `relation_info()` and `is_attribute_loaded()` (§4.3, §4.4) are read-only and forwarded unhooked, like `pk` and
+  `for_model` today.
+
+Required tests (in the PR that adds the methods): build the real routing stack (`create_admin_router` with a
+realtime emitter and a hook-observing plugin) over a fake adapter, once with and once without a native
+`create_many`, and assert the hook calls and scheduled events of the two bulk-create BDD scenarios; and assert that
+events scheduled inside a failing `atomic()` block are dropped.
 
 ### 3.3 How views, templates and docs adapt
 
+Every row below is a **startup** check and runs only for a declared adapter (§3.1 rule 1), and only for a flag that
+per-class resolution did not reset to its legacy value.
+
 | Capability absent | Where it is read | Behaviour |
 |---|---|---|
-| `keyset_pagination` | `create_admin_router` | If `options.pagination_mode == "cursor"`, log one warning at startup and set `adapter.pagination_mode = "offset"`. Undeclared adapters keep today's per-request `KeysetFallbackWarning` (legacy profile). |
-| `estimated_count` | `create_admin_router` | `count_estimate_threshold` is ignored with a startup warning; totals stay exact; the "≈" label never shows. `preload_threshold` keeps working because `relations.py:128` already treats `NotImplementedError` as "small". |
+| `keyset_pagination` | `create_admin_router` | If `options.pagination_mode == "cursor"`, log one warning at startup. `adapter.pagination_mode` is **not** rewritten: `BaseAdapter.list_paginated` keeps serving offset pages with its per-request `KeysetFallbackWarning`, exactly as today, so the rendered page does not change. |
+| `estimated_count` | `create_admin_router` | Log one startup warning that `count_estimate_threshold` has no effect, and set `adapter.count_estimate_threshold = None`; totals stay exact; the "≈" label never shows. `preload_threshold` keeps working because `relations.py:128` already treats `NotImplementedError` as "small". |
 | `relation_filters` | `build_filter_metadata`, `_declared_cascade_keys` | Relation (fk) filters are not offered in the sidebar; `relation_filters` / `dependent_fields` options that need a cross-relation lookup are rejected at startup with a `ValueError` naming the option, instead of failing per request. Equality on the stored reference id still works. |
-| `occ` | `create_admin_router` | `enforce_occ=True` raises `ConcurrencyConfigurationError` at startup ("backend cannot compare-and-set"). Legacy profile says True, so 1.x adapters are unaffected. |
+| `occ` | `create_admin_router` | `enforce_occ=True` raises `ConcurrencyConfigurationError` at startup ("backend cannot compare-and-set"). |
 | `text_search` | list view context | The search box is not rendered and `?q=` is ignored with a debug log; `search_fields` given explicitly raise at startup. |
+| `inlines` | `create_admin_router` | A non-empty `options.inlines` raises `ValueError("<Model>: inline <Child> needs an adapter that lists inline children (inline_child_pks)")` at startup, instead of every child edit answering 404 through `InlineRowNotOwnedError`. For declared adapters the same `ValueError` is raised when the child's relation to the parent (from the introspector, §4.3) is not `many_to_one` or `reference`. |
 | `bulk_insert`, `transactions` | import / export views (ep-io) | Preview text and options as in §3.2. |
+
+**Stage 1 behaviour change for the built-in adapters, in full:** `SQLAlchemyAdapter` declares
+`keyset_pagination=False`, so an admin that sets `pagination_mode="cursor"` on a `SQLAlchemyAdapter` model logs **one
+additional startup warning**. Requests behave as today (offset pages, per-request `KeysetFallbackWarning`). No other
+check fires for the two SQL profiles.
 
 Templates read one new context key, `capabilities` (the resolved dataclass), only where a control is hidden
 (search box, filter sidebar entry, pager mode). The docs page of st-orm-04 renders the table in §3.1 from the same
@@ -310,7 +457,10 @@ def introspector_for(model: type) -> ModelIntrospector | None: ...
 ```
 
 - `adapters/__init__.py` registers the SQLAlchemy introspector (a move of the code in `core/introspection.py`,
-  `core/fields.py:_inspect_orm_field`, `core/discovery.py` FK branch and `_search.detect_search_columns`).
+  `core/fields.py:_inspect_orm_field` and `_search.detect_search_columns`; `detect_search_columns` stays importable
+  from `hyperadmin.adapters._search` as a re-export, because `tests/unit/adapters/test_search_columns.py:8` and
+  `SQLModelAdapter` import it from there). The `core/discovery.py` FK branch does **not** move here: it already holds
+  the adapter, so stage 3 switches it to `relations_of(adapter)` like the views (§4.3).
 - `get_field_metadata`, `infer_list_display`, `infer_search_fields`, `infer_list_filter` keep their public names and
   signatures and delegate to `introspector_for(model)`; for an SQL model the output is byte-identical (the moved code
   runs unchanged).
@@ -337,7 +487,7 @@ required; the admin form wants flat `customer_id: int`. So the Tortoise adapter 
 carried). ODMantic models are Pydantic already, but a `Reference()` field is typed as the target model; the form
 needs an `ObjectId` select. The ODMantic introspector reports it as a relation and the form layer treats it like a
 foreign key (same path SQLModel relationships take via `__sqlmodel_relationships__`, generalised to "names in
-`relations()`").
+`introspector_for(model).relations(model)`").
 
 ### 4.2 Primary keys
 
@@ -362,23 +512,47 @@ class RelationInfo:
     multiple: bool                  # renders as a multi-select
 
 class BaseAdapter:
-    def relations(self) -> Mapping[str, RelationInfo]: ...
+    def relation_info(self) -> Mapping[str, RelationInfo]: ...
+
+# core/adapters.py, what views and core call (never the method directly)
+def relations_of(adapter: Any) -> Mapping[str, RelationInfo]: ...
 ```
 
-The default `relations()` reads `getattr(self, "inspector", None)` with exactly the attribute access the views use
-today (`relationships`, `local_columns`, `mapper.class_`, `direction.name`, `uselist`). Views switch from reading
-`inspector` themselves to calling `relations()`; for an SQL adapter, or any third-party adapter that sets
-`inspector`, the result is the same data, so the four test files that fake `inspector` keep passing unchanged.
+**One source of truth.** `ModelIntrospector.relations(model)` (§4.1) is the canonical answer; the adapter hook only
+exists so 1.x adapters that set `inspector` keep working:
+
+- The default `BaseAdapter.relation_info()` returns, in order: the `inspector`-derived relations when
+  `getattr(self, "inspector", None)` is set; else `introspector_for(self.model).relations(self.model)`; else `{}`.
+- The `inspector` translation and the SQLAlchemy introspector's `relations()` are **one function**,
+  `relations_from_mapper(mapper)` in `adapters/introspector.py`, with exactly the attribute access the views use
+  today (`relationships`, `local_columns`, `mapper.class_`, `direction.name`, `uselist`). For SQL models both paths
+  therefore read the same mapper through the same code: the form layer (`core/fields`, through the introspector)
+  and the filter sidebar and views (through the adapter) cannot disagree.
+- Non-SQL adapters set no `inspector` and implement **only** the introspector; they do not override
+  `relation_info()`.
+- `relations_of(adapter)` is what views and `core/discovery.py` call. It calls `adapter.relation_info()` only when
+  that attribute resolves (through the routing proxies, `unwrap_adapter`) to a function defined on a `BaseAdapter`
+  subclass; anything else (a duck-typed fake with only `inspector`, or a 1.x subclass that happens to have an
+  unrelated attribute of that name) falls back to the `inspector` translation. Views therefore never call a
+  third-party attribute they did not ask for.
+
+The four test files that fake `inspector` (`test_dependent_select.py`, `test_dynamic_choices_endpoint.py`,
+`test_multiselect_binding.py`, `test_select_widget_pipeline.py`) keep passing unchanged through the first branch.
+`views/dynamic/relations.py:_source_relation_name` inspects another registered model (the popup's source), so it
+calls `introspector_for(source_model).relations(source_model)` directly, not a per-adapter hook.
 
 `embedded` relations are never offered as selects, filters or inlines: the embedded document is edited as nested
 fields (a later form story; until then it renders read-only JSON through the existing structured-value preview).
 
 ### 4.4 Loaded or not
 
-`list_view._read_path` skips an unloaded relation hop with `InstanceState.unloaded`. New `BaseAdapter.is_loaded(obj,
-attr) -> bool`, default "try `sa_inspect`, else `True`" (today's code, moved). Tortoise: a not-prefetched FK is an
-awaitable `QuerySet` / `ReverseRelation` and must be treated as not loaded; ODMantic always joins references in
-`find` (its pipeline is `$match`, `$lookup`, `$unwind` for every reference, A.2.5), so everything is loaded.
+`list_view._read_path` skips an unloaded relation hop with `InstanceState.unloaded`. New
+`BaseAdapter.is_attribute_loaded(obj, attr) -> bool`, default "try `sa_inspect`, else `True`" (today's code, moved
+into `core/adapters.py` with a lazy `sqlalchemy` import, the same way `open_session` imports it). The view calls
+it through the same guard as `relations_of` (a non-`BaseAdapter` attribute of that name falls back to the default).
+Tortoise: a not-prefetched FK is an awaitable `QuerySet` / `ReverseRelation` and must be treated as not loaded;
+ODMantic always joins references in `find` (its pipeline is `$match`, `$lookup`, `$unwind` for every reference,
+A.2.5), so everything is loaded, except a dangling reference (§6).
 
 ---
 
@@ -427,9 +601,16 @@ cursor mode. The cursor payload stays `[pk, sort_value]` (`encode_cursor`); only
 
 - SQL: `tuple_(sort, pk) > (k_sort, k_pk)` (today).
 - Tortoise: `Q(sort__gt=k) | (Q(sort=k) & Q(pk__gt=k_pk))`, verified to produce the right page (A.1.4).
-- MongoDB: on `_id` alone `{"_id": {"$gt": k}}` (A.2.4); with a sort field the same `$or` expansion as Tortoise.
-  `null` sorts before every value in MongoDB, so the NULL probe that `SQLModelAdapter` runs (fallback to offset when
-  the sort field holds NULLs) carries over unchanged in meaning.
+- MongoDB: on `_id` alone `{"_id": {"$gt": k}}`, verified (A.2.4). With another sort field the intended predicate is
+  the same `$or` expansion as Tortoise, `{"$or": [{f: {"$gt": k}}, {f: k, "_id": {"$gt": k_pk}}]}`, but it was
+  **not run in the spike**. It also differs from SQL on missing values: `{f: {"$gt": k}}` matches neither `null`
+  nor a missing key, and MongoDB sorts both before every other value. The NULL probe therefore cannot be carried
+  over unchecked; its MongoDB form would be `find_one({f: None})` (which matches `null` and missing), falling back to
+  offset when it finds a document. Until st-orm-03 runs the expansion and the probe against documents where the sort
+  field is `null`, missing and set, the ODMantic `list_paginated` uses keyset only for the `_id` sort and serves
+  every other sort through the offset fallback with `KeysetFallbackWarning`. Required st-orm-03 test: paging a
+  collection in cursor mode sorted by a field that is `null` in some documents and absent in others returns every
+  document exactly once.
 
 ### 5.5 Eager loading
 
@@ -448,19 +629,39 @@ is gone.
 | Backend | Compare-and-set | Distinguish stale from missing | Verified |
 |---|---|---|---|
 | SQLAlchemy (today) | `UPDATE ... SET version=next WHERE pk=:pk AND version=:expected`; then the rest of the write in the same session | `rowcount == 0` → `session.get(populate_existing=True)` | existing tests |
-| Tortoise | `await Model.filter(pk=pk, version=expected).update(**data, version=next)`: one statement, the token and the data in the same `UPDATE`, so no transaction is needed | returns the affected-row count; `0` → `Model.filter(pk=pk).values_list(version_field)` | A.1.5: first writer 1 row, second writer 0 rows, stored version 2 |
+| Tortoise | Inside `async with in_transaction():` (1) `n = await Model.filter(pk=pk, version=expected).update(**scalar_data, version=next)`, where `scalar_data` holds only scalar columns and FK source fields (`customer_id`); (2) only when `n == 1`, write each M2M field from `data` through its relation manager (`await obj.tags.clear()`, `await obj.tags.add(*targets)`). A lost race (`n == 0`) writes nothing; an M2M failure rolls the scalar write back. M2M fields cannot go into the `UPDATE`: Tortoise refuses them (`FieldError: Field tags is virtual and can not be updated`, `tortoise-orm 1.1.9`, found in review, not in the spike). An update with no M2M field in `data` still runs in the transaction (one statement, so the cost is a `BEGIN`/`COMMIT`) | step (1) returns the affected-row count; `0` → `Model.filter(pk=pk).values_list(version_field)` | A.1.5 covers step (1) on scalar columns only: first writer 1 row, second writer 0 rows, stored version 2. Step (2) was not run in the spike |
 | MongoDB | `collection.find_one_and_update({"_id": pk, f: expected}, {"$set": data, ...bump}, return_document=AFTER)` | `None` → `find_one({"_id": pk}, {f: 1})`: `None` = missing, else stale with the current token | A.2.7: first writer gets version 2, second gets `None`; the probe returns `{"version": 2}` |
 
 Notes the adapters must follow, all found in the spike or in the source:
 
 - `before_save` / `after_save` hooks only run for `HyperAdminModel` (a SQLModel); Tortoise and ODMantic models are
-  never `HyperAdminModel`, so a single-statement update loses nothing.
+  never `HyperAdminModel`, so the Tortoise and MongoDB writes above lose no hook.
+- Required st-orm-02 test: an update that changes M2M `tags` together with a scalar field and an
+  `expected_version` stores both and bumps the version; the same update with a stale `expected_version` raises
+  `StaleRecordError` and leaves both the scalar field and `tags` unchanged.
 - ODMantic's `engine.save()` is an upsert that also saves every referenced instance (`_save` recurses into
   `__references__` and calls `update_one(..., upsert=True)`, `engine.py:514-535`). An admin update must therefore not
   use `save()`: it would resurrect a deleted document and write the referenced customer. The adapter writes with
-  `find_one_and_update` (no upsert) and re-reads through `engine.find_one` (to get references joined).
+  `find_one_and_update` (no upsert) and re-reads the document (below).
 - `Model.model_validate_doc(raw)` on a document that holds a reference id fails (`AttributeError: 'ObjectId' object
-  has no attribute 'get'`, A.2.7): ODMantic expects the joined sub-document. Always re-read through `find_one`.
+  has no attribute 'get'`, A.2.7): ODMantic expects the joined sub-document. `engine.find_one` joins it, but only
+  while the referenced document exists (next point), so it is not a safe re-read on its own.
+- **Dangling references.** ODMantic's `find` pipeline does use `$unwind` with `preserveNullAndEmptyArrays`
+  (`engine.py:222-224`), but the reference field is then missing and parsing the model fails:
+  `DocumentParsingError: Referenced document not found for foreign key 'customer'
+  [type=odmantic::referenced_document_not_found]` (found in review against `mongo:7`, `odmantic 1.1.0`,
+  `motor 3.7.1`, `pymongo 4.20.2`: save a Customer, save an Invoice that references it, delete the Customer, then
+  `engine.find(Invoice)`). The spike did not exercise this. Through `engine.find`, one orphaned document fails the
+  whole list page, and `engine.find_one` fails the detail page and the post-update re-read of that document.
+  Design: list, detail and the post-write re-read go through `_mongo.py`, which runs the same `$match` / `$lookup`
+  pipeline on the raw collection and parses each document itself. When a `$lookup` comes back empty, the reference
+  is replaced by a `MissingReference(model=Customer, id=ObjectId(...))` placeholder and the instance is built with
+  `model_construct` for that document only (the other documents are validated as usual). The display layer renders
+  a `MissingReference` as an empty, muted cell with the id in its title; the edit form shows the reference select
+  with no selection, so saving requires picking a target. Minimum if st-orm-03 cannot ship the placeholder: catch
+  `DocumentParsingError` and raise `AdapterError`, so the page shows the "list failed" banner naming the model
+  instead of a 500. Required st-orm-03 tests: a list page and a detail page that hold a document with a dangling
+  reference both answer 200 (BDD scenario "a list page with a dangling MongoDB reference still renders").
 - `updated_at` as the token in MongoDB: BSON dates have millisecond precision while Python datetimes carry
   microseconds. Not exercised in the spike; the ODMantic story must test `use_updated_at` with a token that went
   through the form, or document `version: int` as the only supported token on MongoDB.
@@ -472,25 +673,56 @@ Notes the adapters must follow, all found in the spike or in the source:
 ### 7.1 Today
 
 `SiteRegistry.register` calls `adapter_registry.find_adapter_for_model(model)`, which walks the model's MRO, then
-its metaclass's MRO, and returns the first registered class. `routing.py` constructs it with the admin's `engine`
-(always set: demo mode builds an SQLite engine) and `session_factory` when given. There is no way to hand an adapter
-any other connection, so a non-SQL adapter would have to reach for a global.
+its metaclass's MRO, and returns the first registered class. `routing.py:155-158` constructs it with the Admin's
+`engine` and, when the Admin was given one, its `session_factory`; `for_model` (`core/adapters.py:460-477`)
+re-passes both. The Admin's `engine` is **not** always set: demo mode (neither given) builds an SQLite engine, but an
+Admin given only `session_factory` keeps `engine=None` (`core/app.py:170-171`). There is no way to hand an adapter any
+other connection, so a non-SQL adapter would have to reach for a global. `adapter_registry` is a module-level
+singleton (`adapters/registry.py:37`) that holds classes only.
 
-### 7.2 Proposed
+### 7.2 Proposed: backend connections per Admin, under their own keywords
 
 ```python
-adapter_registry.register(odmantic.Model, OdmanticAdapter, engine=aio_engine)    # new optional **adapter_kwargs
-adapter_registry.register(tortoise.models.Model, TortoiseAdapter)               # Tortoise reads its own context
-adapter_registry.adapter_kwargs_for(model) -> dict[str, Any]                     # new
+admin = Admin(
+    app,
+    engine=sql_engine,                                   # HyperAdmin's own tables, as today
+    adapter_kwargs={                                     # new, optional
+        odmantic.Model: {"client": lambda: app.state.mongo_engine},   # an odmantic AIOEngine
+        tortoise.models.Model: {"context": lambda: app.state.tortoise_ctx},
+    },
+)
 ```
 
-- `register(base, adapter_class)` with no kwargs is today's call; `find_adapter_for_model` is unchanged.
-- `routing.py` builds `adapter_class(model, **{"engine": admin_engine, [session_factory]}, **adapter_kwargs_for(model))`;
-  registry kwargs win over the admin's for the same key, so an ODMantic adapter receives its `AIOEngine` as
-  `engine` and never sees the SQL engine.
-- `for_model()` already re-passes `engine` and `session_factory`; it also re-passes the registry kwargs of the
-  *target* model, so an inline adapter for a Tortoise model built from an ODMantic parent (not a supported mix,
-  but possible) still gets the right connection.
+- **Per Admin, not in the global registry.** `adapter_registry` keeps mapping base classes to adapter classes and
+  stays unchanged. Connections live on the `Admin` instance (`Admin(adapter_kwargs=...)`), keyed by a model base
+  class and resolved with the same MRO walk as `find_adapter_for_model`. Two `Admin` instances (tests, multi-site
+  hosts) can therefore point the same model base at two databases, and tests need no registry cleanup: no new
+  global mutable state is added.
+- **Lazy handles.** A connection value may be a zero-argument callable. Each non-SQL adapter documents which of its
+  keywords accept one and resolves it on first use (first data call), not at construction. A Motor / PyMongo async
+  client or a `RegisterTortoise` context created in the app lifespan is therefore available by the first request,
+  although `admin.register(...)` runs at import time. Lifespan ordering: `Admin(...)` and `register(...)` at import;
+  the lifespan creates the client and stores it (for example on `app.state`); the first request resolves it. A call
+  before the lifespan ran raises `AdapterError("<Model>: backend connection not available yet")`.
+- **Own keyword names, never `engine` / `session_factory`.** `engine` and `session_factory` keep meaning the Admin's
+  SQL connection everywhere. A non-SQL adapter takes its handle under its own keyword: `client=` for the MongoDB
+  layer (an `AIOEngine` for ODMantic, documented as such), `context=` for a `TortoiseContext`. `Admin(...)` raises
+  `ValueError` when an `adapter_kwargs` entry uses the key `engine` or `session_factory`.
+- **What routing passes.** When `adapter_class.requires_sql_session` is True (every existing adapter), routing
+  passes today's `engine` / `session_factory` plus the matching `adapter_kwargs` entry, if any. When it is False,
+  routing passes **only** the `adapter_kwargs` entry: neither `engine` nor `session_factory` from the Admin. A
+  non-SQL adapter on a `session_factory`-only Admin therefore never receives the SQL factory, and its `__init__` can
+  be as narrow as `__init__(self, model, *, client)`.
+- **`for_model()`.** Routing stores the kwargs it used on the adapter (`adapter.backend_kwargs`, set after
+  construction like `count_cache`). `for_model()` re-passes `backend_kwargs` and, only for
+  `requires_sql_session=True` classes, `engine` / `session_factory` as today. `for_model` keeps building
+  `type(self)`, so a related model on a different backend is not supported (as today).
+- **Saved views and other Admin-table readers.** `SavedViewsMixin._saved_views` (`views/dynamic/saved_views.py:28-31`)
+  reads the Admin's `engine` / `session_factory` from the mounted admin instead of from the adapter. A grep of
+  `src/` and `plugins/*/src` for `adapter.engine` / `adapter.session_factory` / `getattr(self.adapter, "engine"`
+  finds no other reader (two comments in `core/discovery.py:141` and `views/dynamic/inline.py:106` already say not to
+  do it). Stage 3 adds a test that a `requires_sql_session=False` adapter holds no `engine` and that saved views still
+  work for its model.
 - Built-in non-SQL adapters register only when their extra is installed, from `hyperadmin/adapters/tortoise.py` and
   `.../odmantic.py`, imported by the user (`import hyperadmin.adapters.tortoise`) or lazily on first registration of
   such a model. `hyperadmin.adapters` itself never imports them, so the base install gains no dependency
@@ -499,9 +731,10 @@ adapter_registry.adapter_kwargs_for(model) -> dict[str, Any]                    
 ### 7.3 Constructor rule
 
 `BaseAdapter.requires_sql_session: ClassVar[bool] = True`. `__init__` calls
-`require_engine_or_session_factory` only when it is True, so `OdmanticAdapter(model, engine=aio_engine)` and
+`require_engine_or_session_factory` only when it is True, so `OdmanticAdapter(model, client=aio_engine)` and
 `TortoiseAdapter(model)` (direct construction in tests and scripts) do not fail with "requires an async SQLAlchemy
-engine". Existing subclasses inherit True.
+engine". Existing subclasses inherit True. A `requires_sql_session=False` adapter's `engine` and `session_factory`
+attributes are `None`.
 
 ### 7.4 What still needs SQL
 
@@ -512,10 +745,13 @@ plainly. Moving those tables off SQL is out of scope.
 
 ### 7.5 How a third party adds a backend
 
-1. Subclass `BaseAdapter`; implement the abstract methods; set `capabilities = AdapterCapabilities(...)`.
+1. Subclass `BaseAdapter`; implement the abstract methods; set `capabilities = AdapterCapabilities(...)` and
+   `requires_sql_session = False`.
 2. Register a schema builder (if models are not Pydantic) and a `ModelIntrospector` (for FK selects, list defaults,
-   relation filters, search defaults).
-3. `adapter_registry.register(TheirBase, TheirAdapter, **connection_kwargs)` before `admin.register(...)`.
+   relations, relation filters, search defaults). Do not override `relation_info()`; the default reads the
+   introspector.
+3. `adapter_registry.register(TheirBase, TheirAdapter)` (today's call) and pass the connection per Admin:
+   `Admin(..., adapter_kwargs={TheirBase: {"client": ...}})`.
 4. Translate backend errors into `UniqueViolation(field=...)` and `AdapterError` (new, in `core/adapters.py`) so the
    views show field errors and the "list failed" banner instead of a 500.
 
@@ -532,26 +768,35 @@ whose patch targets move with the code; its assertions do not change.
 
 | Stage | Change | Behaviour change for SQL adapters | Tests that move / change |
 |---|---|---|---|
-| **1. Capabilities** | `AdapterCapabilities`, `LEGACY_CAPABILITIES`, `capabilities_of()`, `BaseAdapter.capabilities = None`, `requires_sql_session`, `create_many`/`atomic` defaults. `SQLModelAdapter`/`SQLAlchemyAdapter` declare their profiles (equal to today's behaviour). Router reads flags only for the startup decisions in §3.3, each of which is a no-op under the SQL profiles. | none | none; new tests for each flag and for the legacy profile |
+| **1. Capabilities** | `AdapterCapabilities`, `LEGACY_CAPABILITIES` (its own profile, §3.1), `capabilities_of()` with per-class resolution, `capabilities_declared()`, `BaseAdapter.capabilities = None`, `requires_sql_session`, `create_many`/`atomic` defaults and their handling in `EventEmittingAdapter` and `_AdapterHookWrapper` (§3.2), `RealtimeAction.BULK_CREATED`. `SQLModelAdapter`/`SQLAlchemyAdapter` declare their profiles. Router runs the startup checks in §3.3 for declared adapters only. | **one:** `SQLAlchemyAdapter` with `pagination_mode="cursor"` logs one additional startup warning; requests unchanged (§3.3). Nothing else | none; new tests for each flag, the legacy profile, per-class resolution (the two BDD scenarios on undeclared and subclassed adapters), the proxies (§3.2) and the inline startup check |
 | **2. Errors** | `AdapterError`, `UniqueViolation` in `core/adapters.py`; views catch `(SQLAlchemyError, AdapterError)` and `(IntegrityError, UniqueViolation)`. SQL adapters keep raising SQLAlchemy errors. | none | none |
-| **3. Relations + registry kwargs** | `RelationInfo`, `BaseAdapter.relations()` (default reads `inspector`), `is_loaded()`; views (`base.py`, `inline.py`, `relations.py`, `list_view.py`) call them. `adapter_registry.register(..., **adapter_kwargs)`, `adapter_kwargs_for`, routing and `for_model` forward them. | none: the default reads the same mapper attributes | none: the `inspector` fakes in `test_dependent_select.py`, `test_dynamic_choices_endpoint.py`, `test_multiselect_binding.py`, `test_select_widget_pipeline.py` keep working through the default |
-| **4. Introspector registry** | `ModelIntrospector`, `introspector_registry` in `core/introspection.py`; the SQLAlchemy code from `core/introspection.py`, `core/fields.py:_inspect_orm_field`, the FK branch of `core/discovery.py` and `_search.detect_search_columns` moves to `adapters/introspector.py` (new), registered in `adapters/__init__.py`. Public functions keep names and signatures and delegate. `core/` then imports no SQLAlchemy for adapter-facing behaviour. | none: same code, new location | **move:** `test_select_widget_pipeline.py` (3 tests patch `hyperadmin.core.fields.sa_inspect` / `_HAS_SQLALCHEMY`), `test_file_field_classification.py` (patches `core.fields._HAS_FILE_TYPES`), `test_core_field_classification.py` (if it patches the same names; it imports `classify_field`, which stays) retarget their `patch(...)` strings. `test_introspection.py`, `test_discovery.py`, `test_filter_metadata_cache.py`, `test_json_list_preview.py`, `test_adapters_schema_misannotated.py` import public names only and do not change. |
+| **3. Relations + connections** | `RelationInfo`, `BaseAdapter.relation_info()` (default: `inspector`, else the introspector), `relations_of()`, `is_attribute_loaded()`; views (`base.py`, `inline.py`, `list_view.py`) and the FK branch of `core/discovery.py` call `relations_of`; `relations.py:_source_relation_name` calls `introspector_for(source_model)` (registered for SQL models in this stage, as a thin wrapper over `relations_from_mapper`). `Admin(adapter_kwargs=...)`, `adapter.backend_kwargs`, routing and `for_model` rules of §7.2; `saved_views.py` reads the Admin's SQL connection. | none: the default reads the same mapper attributes through the same function; routing passes the same `engine` / `session_factory` to every `requires_sql_session=True` adapter | none: the `inspector` fakes in `test_dependent_select.py`, `test_dynamic_choices_endpoint.py`, `test_multiselect_binding.py`, `test_select_widget_pipeline.py` keep working through the default |
+| **4. Introspector registry** | `ModelIntrospector`, `introspector_registry` in `core/introspection.py`; the SQLAlchemy code from `core/introspection.py`, `core/fields.py:_inspect_orm_field` and `_search.detect_search_columns` moves to `adapters/introspector.py` (new), registered in `adapters/__init__.py`; `detect_search_columns` stays importable from `hyperadmin.adapters._search` (re-export). Public functions keep names and signatures and delegate. `core/` then imports no SQLAlchemy for adapter-facing behaviour (guarded by the static test in §10.1). | none: same code, new location | **move (patch strings only):** `test_select_widget_pipeline.py` (6 `patch()` calls on `hyperadmin.core.fields.sa_inspect` / `_HAS_SQLALCHEMY`), `test_core_field_classification.py` (8 `patch()` calls on the same two names, lines 89-157), `test_file_field_classification.py` (1 `patch()` on `core.fields._HAS_FILE_TYPES`). **Unchanged:** `tests/unit/adapters/test_search_columns.py` and `test_search_like.py` import from `hyperadmin.adapters._search`, which keeps both names; `test_introspection.py`, `test_discovery.py`, `test_filter_metadata_cache.py`, `test_json_list_preview.py`, `test_adapters_schema_misannotated.py` import public names only. |
 | **5. Tortoise adapter** (st-orm-02) | `adapters/tortoise.py` + introspector + schema builder + filter compiler; extra `tortoise`. | none | new tests only |
 | **6. ODMantic adapter** (st-orm-03) | `adapters/odmantic.py` on top of a private `adapters/_mongo.py` (filter/search/keyset/CAS against a PyMongo-compatible collection); extra `odmantic`. | none | new tests only |
 | **7. Docs** (st-orm-04) | Support matrix generated from `capabilities_of`, guide, compatibility page. | none | new docs test |
 
-Stage 1–4 total: no existing assertion changes; at most three test files change a `patch()` target string. No
-public name is removed or renamed. `public_api_snapshot.txt` already tracks every `BaseAdapter` member, so it gains
-`BaseAdapter.capabilities`, `BaseAdapter.relations`, `BaseAdapter.is_loaded`, `BaseAdapter.create_many`,
-`BaseAdapter.atomic` and `BaseAdapter.requires_sql_session`, plus whichever of the new module-level names
-(`AdapterCapabilities`, `capabilities_of`, `RelationInfo`, `AdapterError`, `UniqueViolation`) the snapshot
-generator picks up. `adapter_registry` is tracked only as an instance, so the widened `register` signature and
-`adapter_kwargs_for` do not change the snapshot; they get their own tests. Each stage updates the snapshot
-deliberately in the same PR.
+Stage 1–4 total: no existing assertion changes; exactly three test files change `patch()` target strings (listed in
+stage 4). No public name is removed or renamed. `public_api_snapshot.txt` already tracks every `BaseAdapter` member,
+so it gains `BaseAdapter.capabilities`, `BaseAdapter.relation_info`, `BaseAdapter.is_attribute_loaded`,
+`BaseAdapter.create_many`, `BaseAdapter.atomic` and `BaseAdapter.requires_sql_session`, the new `Admin.__init__`
+parameter `adapter_kwargs`, plus whichever of the new module-level names (`AdapterCapabilities`,
+`LEGACY_CAPABILITIES`, `capabilities_of`, `capabilities_declared`, `relations_of`, `RelationInfo`, `AdapterError`,
+`UniqueViolation`) the snapshot generator picks up. Each stage updates the snapshot deliberately in the same PR.
 
-**Semver.** Every change is an addition with a default that reproduces 1.x, so it ships in a minor release. A
-subclass that already defines a method called `relations`, `is_loaded`, `create_many` or `atomic` with another
-meaning would shadow the new hook; the release notes list the four names.
+**Semver.** Every change is an addition with a default that reproduces 1.x, so it ships in a minor release. Name
+collisions with existing third-party subclasses are handled per hook, not by release notes alone:
+
+- `relation_info` and `is_attribute_loaded` are called by **existing** views from stage 3 on, on every request. They
+  carry collision-resistant names (a plain `relations` or `is_loaded` is a plausible attribute on a 1.x adapter),
+  and views reach them only through `relations_of()` / the `is_attribute_loaded` guard, which call the hook only
+  when it is a function defined on a `BaseAdapter` subclass and otherwise fall back to the `inspector` path (§4.3).
+  A 1.x subclass that happens to define either name with another meaning still gets today's behaviour unless its
+  method has the new signature and is defined on a `BaseAdapter` subclass; that residual case is listed in the
+  release notes.
+- `create_many` and `atomic` are called only by the import epic's new code paths. A 1.x subclass that defines
+  either with another meaning is affected only when an import runs on it; the release notes list both names, and
+  per-class resolution (§3.1) already treats an override as "the subclass's own method".
 
 ---
 
@@ -599,10 +844,13 @@ Questions).
 
 | Risk | Likelihood | Mitigation |
 |---|---|---|
-| A view still reads the SQL mapper somewhere the inventory missed | medium | Stage 4 ends with a test that imports every `hyperadmin.views` and `hyperadmin.core` module with `sqlalchemy.inspect` patched to raise, and renders list/detail/form for a fake adapter that sets no `inspector` |
-| Third-party subclass defines a method with a new hook's name | low | Release notes list the names; the hooks are called only by new code paths |
+| A view still reads the SQL mapper somewhere the inventory missed | medium | A **static** guard, not a runtime patch: modules bind `from sqlalchemy import inspect as sa_inspect` at import time (`core/discovery.py:5`, `core/introspection.py:18`, `views/dynamic/list_view.py:12`), so patching `sqlalchemy.inspect` would not reach the bound names and the guard would pass with a leftover call. Stage 4 adds a unit test that parses (AST) every module under `hyperadmin/core` and `hyperadmin/views` and fails on any `import sqlalchemy…` / `from sqlalchemy… import` / `sqlmodel` import, module-level or inside a function, with two exemptions: imports from `sqlalchemy.exc` (error classes the views catch, §2.3), and an explicit module allowlist for HyperAdmin's own SQL tables and the SQL session helper: `core/adapters.py` (`open_session`, `is_attribute_loaded` default), `core/display.py`, `views/nav_pins.py`, `views/dynamic/saved_views.py`, `views/permissions_matrix.py`. Every other module that imports SQLAlchemy today (`core/discovery.py`, `core/fields.py`, `core/introspection.py`, `core/sensitive.py`, `views/dynamic/list_view.py`, `views/dynamic/relations.py`, and the `sqlalchemy.exc`-only `create.py`, `update.py`, `helpers.py`, `palette_search.py`) must pass. It is paired with a render test: list, detail and form pages for a fake adapter that sets no `inspector` and registers a fake introspector |
+| Third-party subclass has an attribute named like a new hook | low | Collision-resistant names (`relation_info`, `is_attribute_loaded`) and the `relations_of` guard for the two hooks existing views call on every request; `create_many` / `atomic` are reached only by new import code paths; release notes list all four (§8 Semver) |
 | Tortoise `__` lookups turn a filter field into a join | medium | Compiler refuses `__` and unknown fields (§5.1); a test submits `customer__name__gte` |
-| Tortoise 1.x context isolation: an init done in another task is invisible | **verified** | `Tortoise.init()` without `_enable_global_fallback=True` leaves request tasks with `RuntimeError: No TortoiseContext is currently active` (A.1.8). The guide shows `RegisterTortoise` (which enables the fallback) or a `TortoiseContext` passed to the adapter via registry kwargs |
+| Tortoise 1.x context isolation: an init done in another task is invisible | **verified** | `Tortoise.init()` without `_enable_global_fallback=True` leaves request tasks with `RuntimeError: No TortoiseContext is currently active` (A.1.8). The guide shows `RegisterTortoise` (which enables the fallback) or a `TortoiseContext` passed to the adapter as `context=` through `Admin(adapter_kwargs=...)` (a lazy callable when the context is created in the lifespan, §7.2) |
+| ODMantic dangling references fail parsing | **found in review** | `DocumentParsingError` on `find` / `find_one` (§6); the adapter reads through `_mongo.py` with a `MissingReference` placeholder; required list and detail tests in st-orm-03 |
+| Tortoise M2M in the compare-and-set `UPDATE` | **found in review** | `FieldError: Field tags is virtual` (§6); M2M written after the CAS inside `in_transaction()`; required st-orm-02 test |
+| MongoDB keyset on non-`_id` sorts with `null` / missing values | unverified | Offset fallback for non-`_id` sorts until st-orm-03 runs the `$or` expansion and the probe (§5.4) |
 | Tortoise test processes hang on exit with SQLite | **verified** | A script that does not call `Tortoise.close_connections()` hangs at exit with `aiosqlite 0.22` (its worker thread is no longer a daemon; the same reason `pyproject.toml` pins `sqlalchemy>=2.0.46`). Fixtures must close connections |
 | MongoDB substring search scans the collection | certain on large collections | Documented; the capability stays True; the benchmark epic measures it |
 | ODMantic on Python 3.14+ | **verified** | §9 |
@@ -675,28 +923,36 @@ No data model changes.
 
 ### API / Protocol Changes
 
-All additive (listed in §8): `AdapterCapabilities`, `LEGACY_CAPABILITIES`, `capabilities_of`, `RelationInfo`,
-`AdapterError`, `UniqueViolation`, `ModelIntrospector`, `introspector_registry`, `introspector_for`; on
-`BaseAdapter`: `capabilities`, `requires_sql_session`, `relations()`, `is_loaded()`, `create_many()`, `atomic()`; on
-`AdapterRegistry`: `register(..., **adapter_kwargs)`, `adapter_kwargs_for()`.
+All additive (listed in §8): `AdapterCapabilities`, `LEGACY_CAPABILITIES`, `capabilities_of`,
+`capabilities_declared`, `relations_of`, `RelationInfo`, `AdapterError`, `UniqueViolation`, `ModelIntrospector`,
+`introspector_registry`, `introspector_for`, `RealtimeAction.BULK_CREATED`; on `BaseAdapter`: `capabilities`,
+`requires_sql_session`, `relation_info()`, `is_attribute_loaded()`, `create_many()`, `atomic()`, and the
+router-set `backend_kwargs` attribute; `_HOOKED_ADAPTER_METHODS` gains `create_many`. `AdapterRegistry` is
+unchanged.
 
 ### Configuration Changes
 
-No new `Admin()` or `AdminOptions` parameters. Backend connections are passed through
-`adapter_registry.register(..., **adapter_kwargs)`. New package extras: `tortoise`, `odmantic`.
+One new optional `Admin()` parameter, `adapter_kwargs: Mapping[type, Mapping[str, Any]] | None = None`: backend
+connections per model base class, values may be zero-argument callables resolved on first use (§7.2). No new
+`AdminOptions` field. New package extras: `tortoise`, `odmantic`.
 
 ## Edge Cases & Error Handling
 
 | Case | Handling |
 |---|---|
-| Undeclared capabilities (1.x subclass) | `LEGACY_CAPABILITIES`: identical behaviour to 1.x |
+| Undeclared capabilities (1.x subclass) | `LEGACY_CAPABILITIES` (its own profile, keyset and estimate True) and no startup check: identical behaviour to 1.x, including estimated totals from an overridden `estimate_row_count` |
+| Subclass of a declared adapter overrides a flag's method without redeclaring | That flag resolves to its legacy value and its startup check is skipped (§3.1) |
 | `enforce_occ=True` on a backend with `occ=False` | `ConcurrencyConfigurationError` at startup |
-| `pagination_mode="cursor"` on a backend without keyset | One startup warning, offset pages (declared adapters only) |
+| `pagination_mode="cursor"` on a backend without keyset | One startup warning, offset pages through the per-request fallback (declared adapters only) |
+| `inlines` on an adapter that cannot list inline children | `ValueError` at startup naming the model and the inline (declared adapters only) |
+| `ReportView` on a model that is not SQLAlchemy-mapped | `ValueError` when the reports plugin mounts (§1.4) |
+| Backend handle created in the app lifespan | Passed as a zero-argument callable, resolved on first use; a call before the lifespan ran raises `AdapterError` (§7.2) |
+| `adapter_kwargs` entry with key `engine` or `session_factory` | `ValueError` from `Admin(...)` |
 | Relation filter option on a backend with `relation_filters=False` | `ValueError` at startup naming the option |
 | Malformed `ObjectId` in a URL | `InvalidPrimaryKey` → 404 (TypeAdapter raises `ValidationError`) |
 | Unique index violation (Tortoise `IntegrityError`, ODMantic `DuplicateKeyError`) | adapter raises `UniqueViolation(field)` → field error |
 | Filter field with `__` on Tortoise | refused by the compiler (`ValueError` → 400) |
-| Reference to a deleted document (MongoDB) | `$unwind` with `preserveNullAndEmptyArrays` keeps the row; the reference renders empty |
+| Reference to a deleted document (MongoDB) | ODMantic's own `find` / `find_one` raise `DocumentParsingError` ("Referenced document not found for foreign key", found in review, not in the spike), which would fail the whole list page. The adapter reads through `_mongo.py` and substitutes a `MissingReference` placeholder; the cell renders empty and muted. Minimum fallback: `AdapterError` → "list failed" banner. Required st-orm-03 list and detail tests (§6) |
 | `create` with a reference given as an id (ODMantic) | adapter loads the referenced instance first (ODMantic `Reference()` needs an instance), or writes the raw document with `insert_one`; st-orm-03 picks one and tests it |
 | `isnull` on MongoDB | matches null and missing keys (documented difference) |
 
@@ -704,6 +960,8 @@ No new `Admin()` or `AdminOptions` parameters. Backend connections are passed th
 
 No migration required. Every addition has a default that reproduces 1.x; `SQLModelAdapter` and
 `SQLAlchemyAdapter` keep their statements, errors and public signatures; `public_api_snapshot.txt` only gains lines.
+The one observable difference is a log line: an additional startup warning for `SQLAlchemyAdapter` models in cursor
+mode (§3.3). Undeclared third-party adapters run no capability startup check at all.
 
 ## Open Questions
 
@@ -714,17 +972,23 @@ No migration required. Every addition has a default that reproduces 1.x; `SQLMod
       proposal: keep them, they are plain field filters)?
 - [ ] Is a startup `ValueError` for `search_fields` on a `text_search=False` backend too strict for a 1.x subclass
       that declares capabilities later? (Proposal: yes, only declared adapters reach this check.)
+- [ ] ODMantic dangling references (§6): ship the `MissingReference` placeholder in st-orm-03, or only the
+      `AdapterError` banner first? (Proposal: the placeholder; one orphan should not hide a collection.)
 
 ## Decision Log
 
 | Decision | Rationale | Alternatives considered |
 |---|---|---|
-| Capabilities as a frozen dataclass with a legacy profile for `None` | Additive, readable in templates and docs, no behaviour change for undeclared adapters | Boolean class attributes on `BaseAdapter` (clutters the public surface, 7 snapshot lines); a `supports(name)` method (stringly typed) |
+| Grow `BaseAdapter` with optional hooks (this design) | One base class keeps one contract for views, proxies, docs and the public API snapshot; every addition has a default, so 1.x subclasses keep working; the widened surface is contained by collision-resistant names, the `relations_of` guard and per-class capability resolution | (a) and (b) below |
+| (a) Rejected: a parallel base class or mixin for non-SQL backends, leaving `BaseAdapter` untouched | — | The views, `core/discovery`, routing, both proxies and `for_model` type against and call `BaseAdapter`. A parallel base would need every one of those call sites to branch on the base (or a shared protocol that is `BaseAdapter` again under another name), and the two built-in SQL adapters would still need the same seams (relations, errors, capabilities) for the views to stop reading the mapper. It also forks the contract third parties implement, so a 1.x adapter could not adopt one hook without switching bases |
+| (b) Rejected as the only mechanism: narrow per-feature protocols (`Relational`, `KeysetPageable`, `BulkWritable`, `Transactional`) detected with `isinstance` / `hasattr` | Adopted **in part**: method-backed flags are checked against the method (a declared True for `bulk_insert`, `transactions`, `inlines` resolves False when the method is the base default, and an override below the declaring class resets the flag to legacy, §3.1), so flag and method cannot drift | Presence alone cannot carry the facts the views need: every subclass already *has* `list_paginated` and `estimate_row_count` through `BaseAdapter`; some support is conditional at runtime (MongoDB transactions only on a replica set, estimates only on PostgreSQL); some capabilities have no method at all (`relation_filters` across references, `text_search`). `hasattr` detection is also exactly what turns a same-named third-party attribute into a false positive |
+| Capabilities as a frozen dataclass; `None` resolves to `LEGACY_CAPABILITIES`, its own profile, and skips every startup check | Additive, readable in templates and docs; 1.x adapters keep their runtime fallbacks (`KeysetFallbackWarning`, `NotImplementedError`) and their overridden `estimate_row_count` | Legacy = the dataclass defaults (rejected: switches off estimated totals for 1.x adapters that override `estimate_row_count`); boolean class attributes on `BaseAdapter` (clutters the public surface, 8 snapshot lines); a `supports(name)` method (stringly typed) |
 | Keep `AsyncSessionLike` / `SessionFactory` untouched | Documented public names since the session-factory change (CHANGELOG), used by auth services; non-SQL adapters simply never call `_session()` | A backend-neutral `Connection` protocol (breaking, no gain) |
-| `relations()` with a default that reads `inspector` | Third-party adapters and tests already fake `inspector`; this keeps them working | Require every adapter to implement `relations()` (breaking) |
-| Introspector registry beside `schema_registry` | Same pattern already accepted in `core/schema.py`; removes `sa_inspect` from `core/` | Put introspection methods on `BaseAdapter` (but `core/fields`, `core/introspection` and `core/discovery` only see the model class) |
-| Connection via `adapter_registry.register(**adapter_kwargs)` | One place, also used by `for_model`; no `Admin()` change | A new `Admin(backends=...)` parameter (public API churn); globals per adapter module |
-| Tortoise OCC as one `UPDATE ... WHERE version=` with all columns | Atomic without a transaction; row count verified | Port `claim_version`'s two-step write (needs `in_transaction`) |
+| Introspector `relations(model)` is canonical; `BaseAdapter.relation_info()` defaults to `inspector`, else the introspector, both through `relations_from_mapper` | One implementation per backend; 1.x adapters and test fakes that set `inspector` keep working; non-SQL adapters implement the introspector only | Two independent sources (adapter hook and introspector, rejected: a backend would implement relations twice and they could drift); require every adapter to implement the hook (breaking) |
+| Hook names `relation_info` / `is_attribute_loaded`, called through `relations_of` | Existing views call them on every request, so a collision with a 1.x attribute named `relations` / `is_loaded` would break pages in a minor release | Plain `relations()` / `is_loaded()` with a release-note warning (rejected) |
+| Introspector registry beside `schema_registry` | Same pattern already accepted in `core/schema.py`; removes `sa_inspect` from `core/` | Put introspection methods on `BaseAdapter` (but `core/fields` and `core/introspection` only see the model class) |
+| Backend connections per Admin (`Admin(adapter_kwargs=...)`), under their own keywords, values optionally lazy | Two Admins can use two databases; no new global state, so tests need no registry cleanup; lifespan-created clients work through a callable; `engine` / `session_factory` keep meaning the Admin's SQL connection, so saved views and auth never receive a non-SQL handle | Kwargs on the global `adapter_registry.register(...)` (rejected: one connection per base class per process, a client created in the lifespan is not available at import, and tests must reset global state); per-model `admin.register(..., adapter_kwargs=...)` (repetitive for a backend with many models; can be added later on top); reusing the `engine` keyword for a non-SQL handle (rejected: saved views and `for_model` read `adapter.engine` as SQL) |
+| Tortoise OCC: compare-and-set `UPDATE` with scalar and FK columns, M2M afterwards through the relation manager, both inside `in_transaction()` | Tortoise refuses M2M fields in `.update()` (`FieldError`, found in review), so a single statement cannot carry a form that edits a multi-select; the transaction keeps the two steps atomic | One `UPDATE ... WHERE version=` with all columns (rejected: fails as soon as `data` holds an M2M field) |
 | Mongo OCC with `find_one_and_update`, never `engine.save()` | `save()` upserts and cascades into references (source) | `update_one` + re-read (two round trips, same semantics) |
 | Mongo query layer separate from ODMantic | Isolates ODMantic's 3.14 and Motor risks; makes a Beanie binding cheap | One `odmantic.py` file (simpler, but couples everything to ODMantic) |
 
@@ -817,6 +1081,9 @@ n1 = await Invoice.filter(id=inv.id, version=1).update(version=F("version") + 1,
 n2 = await Invoice.filter(id=inv.id, version=1).update(version=F("version") + 1, notes="second")
 # n1 == 1, n2 == 0, stored version == 2, notes == "first"
 ```
+
+Scalar columns only. An `.update()` that includes the M2M field `tags` was not run in the spike; review found that
+`tortoise-orm 1.1.9` refuses it (`FieldError: Field tags is virtual and can not be updated`), which §6 accounts for.
 
 **A.1.6 Transactions.** A row created inside `async with in_transaction() as conn:` that then raised was absent
 afterwards; a row in a transaction that exited normally was present.
