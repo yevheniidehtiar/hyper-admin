@@ -1,6 +1,6 @@
 {
   "repo": "yevheniidehtiar/hyper-admin",
-  "last_sync": "2026-11-30T20:39:01.823Z",
+  "last_sync": "2026-12-01T04:48:58.260Z",
   "entities": {
     "dqmi_70iAUbv": {
       "local_hash": "sha256:0c241e5668b04857314c6bf866015a7d5715e683844b27f32c24f0fe99ce1743",
@@ -4220,6 +4220,48 @@
       "local_hash": "sha256:bab135f4bc56681574fc30dadb60ddedcc01d46e827f5590971edab6e679c013",
       "remote_hash": "sha256:bab135f4bc56681574fc30dadb60ddedcc01d46e827f5590971edab6e679c013",
       "synced_at": "2026-11-30T20:39:01.815Z"
+    },
+    "ep-demo-01": {
+      "github_issue_number": 1168,
+      "local_hash": "sha256:4d4bb5a5a99befe94cdb6be33bffb9ca930d7fcf2a4b992f427bed9b1992fcae",
+      "remote_hash": "sha256:4d4bb5a5a99befe94cdb6be33bffb9ca930d7fcf2a4b992f427bed9b1992fcae",
+      "synced_at": "2026-12-01T04:48:54.085Z"
+    },
+    "st-demo-03": {
+      "github_issue_number": 1169,
+      "local_hash": "sha256:c998883380634c5acd93bb76815d7b2d4db27cded5d609907a725f71824969e8",
+      "remote_hash": "sha256:c998883380634c5acd93bb76815d7b2d4db27cded5d609907a725f71824969e8",
+      "synced_at": "2026-12-01T04:48:54.730Z"
+    },
+    "st-demo-06": {
+      "github_issue_number": 1170,
+      "local_hash": "sha256:14e2b7b9ba659d703e5ac5c4db48a8dc8e6520d07de68fa2d0db7283f3423645",
+      "remote_hash": "sha256:14e2b7b9ba659d703e5ac5c4db48a8dc8e6520d07de68fa2d0db7283f3423645",
+      "synced_at": "2026-12-01T04:48:55.357Z"
+    },
+    "st-demo-02": {
+      "github_issue_number": 1171,
+      "local_hash": "sha256:d3d71dcc5c95d65d8e1f8ad93be64689c270efd683cedb653055f9b1a92c4c09",
+      "remote_hash": "sha256:d3d71dcc5c95d65d8e1f8ad93be64689c270efd683cedb653055f9b1a92c4c09",
+      "synced_at": "2026-12-01T04:48:55.973Z"
+    },
+    "st-demo-04": {
+      "github_issue_number": 1172,
+      "local_hash": "sha256:7311bed46b1dfd9dd17c4b7e987fc814979f580a6ee1aa77640b8a1b2a43155c",
+      "remote_hash": "sha256:7311bed46b1dfd9dd17c4b7e987fc814979f580a6ee1aa77640b8a1b2a43155c",
+      "synced_at": "2026-12-01T04:48:56.970Z"
+    },
+    "st-demo-01": {
+      "github_issue_number": 1173,
+      "local_hash": "sha256:e3a66c94caa17c040a6a4859bf095d752c71a45afab4b3961abbc16e45bd8f8f",
+      "remote_hash": "sha256:e3a66c94caa17c040a6a4859bf095d752c71a45afab4b3961abbc16e45bd8f8f",
+      "synced_at": "2026-12-01T04:48:57.579Z"
+    },
+    "st-demo-05": {
+      "github_issue_number": 1174,
+      "local_hash": "sha256:6cec4621b68f2f64998f3d5bac6090ee861b6019becf21cbf04dee68bba6d763",
+      "remote_hash": "sha256:6cec4621b68f2f64998f3d5bac6090ee861b6019becf21cbf04dee68bba6d763",
+      "synced_at": "2026-12-01T04:48:58.252Z"
     }
   }
 }
