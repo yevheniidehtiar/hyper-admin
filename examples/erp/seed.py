@@ -418,7 +418,10 @@ async def seed_demo_user() -> None:
     None is a superuser: ``demo`` and ``demo2`` hold every synced permission except those
     on the built-in auth models, so visitors can use the whole app but cannot change
     users, groups, permissions or passwords; ``demo_ro`` holds only the ``view_*`` ones.
-    Run after permissions are synced.
+    Plugin codenames count as non-auth, so ``demo`` and ``demo2`` also hold the matrix's
+    ``change_groups_permissions`` and may save the seeded groups' grids (never a grant
+    they lack themselves, so no auth-model one); groups have no members, so that changes
+    no account's access. Run after permissions are synced.
     """
     auth_names = {model.__name__.lower() for model in AUTH_MODELS}
     async with AsyncSession(engine, expire_on_commit=False) as session:
@@ -452,6 +455,83 @@ async def seed_demo_user() -> None:
                 username,
                 len(granted),
             )
+
+
+# Groups shown in the permissions matrix: name -> (description, {model: actions}).
+# An action matches codenames that start with ``<action>_`` on that model, so "action"
+# covers the model's @action codenames (``action_mark_paid_invoice``). ``None`` means
+# ``view_*`` on every ERP model. No group has members or an auth-model permission.
+_EDIT = ("view", "add", "change", "action")
+_ALL = (*_EDIT, "delete")
+_VIEW = ("view",)
+SEED_GROUPS: dict[str, tuple[str, dict[str, tuple[str, ...]] | None]] = {
+    "Bookkeepers": (
+        "Keep the ledger and pay bills; read sales.",
+        {
+            "account": _ALL,
+            "journalentry": _ALL,
+            "journalline": _ALL,
+            "bill": _EDIT,
+            "billitem": _EDIT,
+            "invoice": _VIEW,
+            "invoiceitem": _VIEW,
+            "contact": _VIEW,
+            "taxrate": _VIEW,
+        },
+    ),
+    "Sales": (
+        "Raise invoices and manage customers; no access to the ledger.",
+        {
+            "invoice": _EDIT,
+            "invoiceitem": _EDIT,
+            "contact": _EDIT,
+            "address": _EDIT,
+            "taxrate": _VIEW,
+            "fieldshowcase": _VIEW,
+        },
+    ),
+    "Auditors": ("Read everything, change nothing.", None),
+}
+
+
+def _grants_for(spec: dict[str, tuple[str, ...]] | None, permission: Permission) -> bool:
+    """Whether a seeded group with ``spec`` holds ``permission``."""
+    if spec is None:
+        return not permission.content_type.startswith("plugin:") and permission.codename.startswith(
+            "view_"
+        )
+    actions = spec.get(permission.content_type, ())
+    return any(permission.codename.startswith(f"{action}_") for action in actions)
+
+
+async def seed_groups() -> None:
+    """Create the example groups the permissions matrix shows (idempotent).
+
+    A group that already exists is left as it is, so a restart keeps edits made to its
+    grid. Run after permissions are synced.
+    """
+    auth_names = {model.__name__.lower() for model in AUTH_MODELS}
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        permissions = (
+            (
+                await session.execute(
+                    select(Permission).where(Permission.content_type.not_in(auth_names))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        existing = set((await session.execute(select(Group.name))).scalars().all())
+        for name, (description, spec) in SEED_GROUPS.items():
+            if name in existing:
+                continue
+            group = Group(name=name, description=description)
+            session.add(group)
+            await session.flush()
+            granted = [p for p in permissions if _grants_for(spec, p)]
+            session.add_all(GroupPermission(group_id=group.id, permission_id=p.id) for p in granted)
+            logger.info("  Created group %s with %d permissions", name, len(granted))
+        await session.commit()
 
 
 async def bulk_seed_erp(

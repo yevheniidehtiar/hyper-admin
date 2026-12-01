@@ -19,6 +19,7 @@ It takes no HTTP or ORM imports, so it stays usable outside a request.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Mapping
@@ -171,7 +172,8 @@ def ha_display(ctx: Context, value: Any) -> Any:
 
     Enum members render as their label (:func:`get_enum_label`), never as
     ``ContactType.CUSTOMER``; a list, tuple or set of members (a
-    ``list[Enum]`` multi-select column) renders as comma-separated labels.
+    ``list[Enum]`` multi-select column) renders as comma-separated labels. A ``dict`` or
+    ``list`` (a JSON column) renders as indented JSON in a ``<pre>``, never as a Python repr.
     """
     if isinstance(value, bool):
         return _bool_mark(value)
@@ -183,6 +185,9 @@ def ha_display(ctx: Context, value: Any) -> Any:
         and all(isinstance(v, Enum) for v in value)
     ):
         return ", ".join(get_enum_label(v) for v in value)
+    if isinstance(value, dict | list):
+        text = json.dumps(value, indent=2, ensure_ascii=False, default=str)
+        return Markup('<pre class="ha-json">{}</pre>').format(text)
     if isinstance(value, datetime) and value.tzinfo is not None:
         tz = resolve_tz(ctx)
         fmt = ctx.get(DATETIME_FORMAT_GLOBAL, _DEFAULT_DISPLAY_FORMAT)

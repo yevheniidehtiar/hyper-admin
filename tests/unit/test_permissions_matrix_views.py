@@ -845,6 +845,43 @@ async def test_object_rule_invalid_posts_are_a_400(app, seeded):
     assert blank.status_code == 400
 
 
+async def test_object_rule_with_an_overlong_pk_is_a_400(app, engine, seeded):
+    """
+    Scenario: an object pk longer than the column is refused
+      Given a group and a superuser editor
+      When  the editor adds a rule whose object_pk has 256 characters
+      Then  the response is 400
+      And   no rule is stored
+    """
+    url = f"/admin/permissions-matrix/object/{seeded['group']}/article"
+    async with _client(app, "super") as client:
+        response = await client.post(
+            url, data={"op": "add", "codename": "view_article", "object_pk": "9" * 256}
+        )
+
+    assert response.status_code == 400
+    assert await ObjectRuleService(engine=engine).rules_for(seeded["group"], "article") == []
+
+
+async def test_object_rule_with_a_pk_at_the_column_limit_is_stored(app, engine, seeded):
+    """
+    Scenario: an object pk exactly as long as the column is accepted
+      Given a group and a superuser editor
+      When  the editor adds a rule whose object_pk has 255 characters
+      Then  the response is 200
+      And   the rule is stored
+    """
+    url = f"/admin/permissions-matrix/object/{seeded['group']}/article"
+    async with _client(app, "super") as client:
+        response = await client.post(
+            url, data={"op": "add", "codename": "view_article", "object_pk": "9" * 255}
+        )
+
+    assert response.status_code == 200
+    rules = await ObjectRuleService(engine=engine).rules_for(seeded["group"], "article")
+    assert [rule.object_pk for rule in rules] == ["9" * 255]
+
+
 async def test_object_rule_service_counts_and_lookups(engine, seeded):
     """
     Scenario: the service behind the popover
