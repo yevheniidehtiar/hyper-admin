@@ -16,6 +16,18 @@ they bumped the minor version.
   trusts, what the host application is responsible for, and which reports are not vulnerabilities,
   with the reason for each. `SECURITY.md` links to it.
 
+## [1.0.1] - 2026-12-01
+
+### Fixed
+
+- **JSON values on the detail page.** A `dict` or `list` field printed as a Python repr
+  (single quotes, `None`, `True`). It now renders as indented JSON in a `<pre>` block,
+  HTML-escaped, with non-ASCII text kept and unserialisable values passed through `str`. The
+  list preview already showed JSON.
+- **Over-long object rules in the permissions matrix.** An object rule whose pk was longer than
+  the 255-character `object_pk` column was not rejected by the matrix. It now answers
+  `400 Invalid object rule`, as it does for an empty pk.
+
 ## [1.0.0] - 2026-11-28
 
 First stable release. From 1.0.0 HyperAdmin follows semantic versioning as described in the
