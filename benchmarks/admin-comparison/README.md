@@ -6,7 +6,8 @@ with about 1 million products. The rules (contenders, functions, load, fairness)
 [`docs/specs/admin-comparison-benchmark.md`](../../docs/specs/admin-comparison-benchmark.md);
 every non-default setting of every tool is in [`apps/CONFIG.md`](apps/CONFIG.md).
 
-Built so far: HyperAdmin and SQLAdmin. The other contenders of the method are planned.
+Built so far: HyperAdmin, SQLAdmin, Starlette-Admin and FastAdmin (keys `hyperadmin`,
+`sqladmin`, `starlette_admin`, `fastadmin`). Flask-Admin and Django admin are planned.
 
 ## Run it
 

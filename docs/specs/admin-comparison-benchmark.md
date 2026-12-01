@@ -83,8 +83,8 @@ Scenario: a busy machine refuses to measure
 |---|---|---|
 | SQLAlchemy | HyperAdmin | Built (`apps/hyperadmin_app.py`) |
 | SQLAlchemy | SQLAdmin | Built (`apps/sqladmin_app.py`), pinned at 0.32.0 |
-| SQLAlchemy | Starlette-Admin | Planned |
-| SQLAlchemy | FastAdmin | Planned |
+| SQLAlchemy | Starlette-Admin | Built (`apps/starlette_admin_app.py`), pinned at 1.0.4; no foreign-key filter |
+| SQLAlchemy | FastAdmin | Built (`apps/fastadmin_app.py`), pinned at 0.10.0; measured through its JSON API; date filter, detail, edit and delete fail on PostgreSQL + `asyncpg` (`apps/CONFIG.md`) |
 | Baseline | Flask-Admin | Planned: the tool many users migrate from |
 | Baseline | Django admin | Planned: the reference most users know; its own ORM over the same tables |
 | Second lane | FastAPI Admin (Tortoise ORM) | Documented, not built now: own ORM, same table definitions |
