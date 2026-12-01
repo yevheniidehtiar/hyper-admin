@@ -13,8 +13,9 @@ Shared by every contender (not a tool setting):
 | Foreign key to `supplier` (600 rows) in the product form | Loaded lazily (autocomplete or AJAX), never a `<select>` of every supplier | Each tool's documented option for a large related table; HyperAdmin does this by default |
 | Schema and indexes | `models.py`, `models.INDEXES` (checked after every seed) | The numbers differ because of the admin, not the data |
 | Login | On, one user `bench`, password hashed with Argon2 (`argon2-cffi` defaults) | An admin without login is not a comparable deployment |
+| Argon2 check in the login backends this benchmark wrote (SQLAdmin, Starlette-Admin, FastAdmin) | In a worker thread (`anyio.to_thread.run_sync`) | The check is CPU-bound and blocks an event loop; an async application runs it off the loop. HyperAdmin's built-in `SessionAuthBackend` checks on the event loop, and is measured as it ships (see "Where the password is checked") |
 | Main list columns | id, SKU, name, price, created on, supplier | Same columns, same relation shown |
-| Search | `Product.name`, substring (`ILIKE '%term%'`), served by the `pg_trgm` GIN index | Same searchable column |
+| Search | `Product.name`, substring (`ILIKE '%term%'`), served by the `pg_trgm` GIN index | Same searchable column. Checked per run: `verify.py` sends one search and reads the index and table scan counters around it (`search_plan` in `results.json`; a search the index does not serve is named in the summary) |
 | Page size | 25 | Method rule |
 
 ## HyperAdmin 1.0.0
@@ -32,8 +33,37 @@ App: [`hyperadmin_app.py`](hyperadmin_app.py). Pins: [`../envs/hyperadmin.txt`](
 | `ProductAdmin.list_select_related` | `["supplier"]` | `None` | The supplier column is loaded in the list query, not per row | [Large tables and performance](https://yevheniidehtiar.github.io/hyper-admin/guides/performance/) |
 | `ProductAdmin.search_fields` | `["name"]` | every string column | Same searchable column | [Large tables and performance](https://yevheniidehtiar.github.io/hyper-admin/guides/performance/) |
 | `ProductAdmin.list_filter` | `supplier_id`, `DateRangeFilter("created_on", presets=())` | none | The two filters of the method | [Filters](https://yevheniidehtiar.github.io/hyper-admin/guides/filters/) |
-| `ProductAdmin.count_estimate_threshold` | `100_000` | `None` | Documented fast option: an unfiltered list above 100,000 rows shows the planner's estimate, marked as one, instead of `count(*)` | [Large tables and performance](https://yevheniidehtiar.github.io/hyper-admin/guides/performance/) |
-| `ProductAdmin.count_cache_ttl` | `60` | `0` | Documented fast option: a filtered total is cached for a minute | [Large tables and performance](https://yevheniidehtiar.github.io/hyper-admin/guides/performance/) |
+| `ProductAdmin.count_estimate_threshold` | `100_000` | `None` | Documented fast option: an unfiltered list of 100,000 rows or more shows the planner's estimate, marked `~`, instead of `count(*)`. Why not the guide's `1_000_000`: see below | [Large tables and performance](https://yevheniidehtiar.github.io/hyper-admin/guides/performance/) |
+| `ProductAdmin.count_cache_ttl` | `0` (the default) in the comparison row; `60` in the separate "HyperAdmin + count cache" row | `0` | See below | [Large tables and performance](https://yevheniidehtiar.github.io/hyper-admin/guides/performance/) |
+
+Why the estimate threshold is 100,000. The guide recommends "around `1_000_000` on tables that
+large", and the estimate applies to a table the planner estimates at that many rows or more.
+The seeded table is exactly 1,000,000 rows, so at `1_000_000` the estimate would apply or not
+depending on whether the planner's sample lands a few rows above or below. `100_000` makes the
+documented behaviour certain at the method's size; it changes nothing for a search or a
+filter, which count exactly at any threshold. The other tools' equivalents are used too:
+Flask-Admin's `simple_list_pager` shows no total at all, Django's `show_full_result_count`
+drops the second count.
+
+The count cache is a row of its own. No other contender caches a total, and the method's key
+space is small: the supplier filter draws from 600 suppliers, so at about 45 requests a second
+a 60-second cache would answer most filtered totals while every other tool runs `count(*)`.
+The comparison row (`hyperadmin`) therefore runs with the cache off. The guide's option is
+published beside it as "HyperAdmin + count cache" (`hyperadmin_cached`: the same app with
+`BENCH_COUNT_CACHE_TTL=60`, measured on the search and the two filters only). Expected cache
+hits, for `k` keys at `r` requests a second and a TTL of `t` seconds, are `x / (1 + x)` with
+`x = r * t / k` (`tools.cache_hit_rate`); the summary prints them from the measured rate. At
+45 requests a second:
+
+| Function | Keys | Expected cache hits |
+|---|---:|---:|
+| Filter by foreign key | 600 suppliers | about 82 % |
+| Filter by date range | 2,183 seven-day windows | about 55 % |
+| Substring search | 100,000 five-digit terms | about 3 % |
+
+Where the password is checked. HyperAdmin's built-in `SessionAuthBackend` verifies Argon2
+synchronously on the event loop, so concurrent sign-ins wait for each other on one core. The
+number is shown as it ships, and the summary's sign-in notes say so.
 
 ## SQLAdmin 0.32.0
 
@@ -138,7 +168,10 @@ Known differences, recorded rather than hidden:
 - No CSRF token: the session cookie is `SameSite=Lax`, FastAdmin's documented protection.
 - Every API call checks the signed session token and reads the signed-in user's row (FastAdmin's
   own behaviour, not configurable).
-- Create is one request: the add form needs no server round trip before the save.
+- Create is one request: the add form needs no server round trip before the save. The summary
+  shows requests per action and actions per second, and marks the cell, so the one-request
+  create is not read as half the rate of the others' two.
+- The responses are JSON, not rendered HTML: every FastAdmin cell is marked "JSON API".
 
 ## Serving the two WSGI baselines
 
@@ -152,6 +185,14 @@ Both are served the same way: `apps/<tool>_app.py` wraps the WSGI application in
 | Server | uvicorn, one worker, `a2wsgi.WSGIMiddleware` | The same process model, HTTP parser and event loop as the ASGI contenders, so the difference measured is the admin and its framework, not the HTTP server; one process for the CPU and memory sampler |
 | Threads | 15 | Concurrency of a synchronous app is its thread count. 15 is the connection ceiling the ASGI contenders get from SQLAlchemy's default pool (5 + 10 overflow): Flask-Admin gets the same pool, and Django one persistent connection per thread, so no tool may hold more database connections than another |
 | Driver | `psycopg` 3 (synchronous) | `asyncpg` is asynchronous only; psycopg 3 is Django's PostgreSQL driver and SQLAlchemy's synchronous one |
+
+One worker is not one core for these two. `argon2-cffi` and libpq release the GIL, so the 15
+threads check passwords and wait for the database on several cores at once, and the app's CPU
+peak can pass 100 %. The ASGI contenders run their Python on one event loop: the login
+backends written for this benchmark (SQLAdmin, Starlette-Admin, FastAdmin) move the Argon2
+check to a worker thread, as an async application would, and HyperAdmin's built-in backend
+checks on the loop. The sign-in row therefore compares a thread pool with an event loop; the
+summary prints this under the table and in the sign-in notes.
 
 Considered and not chosen: gunicorn with one `gthread` worker and 15 threads, the deployment
 both projects' docs show first. It would put a different HTTP server in front of two of the six
@@ -184,13 +225,14 @@ App: [`flask_admin_app.py`](flask_admin_app.py). Pins: [`../envs/flask_admin.txt
 Known differences, recorded rather than hidden:
 
 - The search is Flask-Admin's own SQL, `CAST(name AS VARCHAR) ILIKE '%term%'` (Starlette-Admin
-  sends the same cast). The cast changes nothing for a `VARCHAR` column: `EXPLAIN` shows the
-  shared trigram index serving it, as for a bare `name ILIKE`.
+  sends the same cast). The cast should change nothing for a `VARCHAR` column; each run checks
+  it with the scan counters (`search_plan` in `results.json`) rather than assuming it.
 - `column_auto_select_related` (on by default) loads the supplier in the list query.
 - Flask-Login reads the signed-in user's row on every request (its `user_loader`).
 - Delete is the list's delete button (`POST /admin/product/delete/`, field `id`). It redirects
   whether or not it deleted, so only the correctness check (which reads the database) can tell.
-- With `simple_list_pager` the list shows no total, as the option documents.
+- With `simple_list_pager` the list shows no total, as the option documents. The correctness
+  check asks it for none, and every Flask-Admin list cell is marked "no total".
 
 ## Django admin 6.1.3
 

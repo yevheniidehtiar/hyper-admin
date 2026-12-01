@@ -7,7 +7,7 @@
 | Issue | st-bench-01, st-bench-02, st-bench-03, st-bench-04 (epic `epic-admin-comparison-benchmark`) |
 | Milestone | Admin comparison benchmark |
 | Created | 2026-12-01 |
-| Last updated | 2026-12-01 |
+| Last updated | 2026-12-02 |
 
 ---
 
@@ -56,7 +56,9 @@ Scenario: every contender shows the same list
   Given the shared database is seeded
   When  the first list page of the main model is requested from each contender
   Then  each shows the same rows in the same order for the same sort column
-  And   the same total or an estimate clearly marked as one
+  And   the count(*) of the query, an estimate marked as one, or no total where the tool
+        documents that as its fast option
+  And   the summary marks every cell that shows an estimate or no total
 
 Scenario: a missing feature is recorded, not hidden
   Given a contender has no substring search or no date filter
@@ -66,7 +68,7 @@ Scenario: a missing feature is recorded, not hidden
 Scenario: the same scenario runs against every contender
   Given a contender's app is running on the seeded database
   When  the benchmark runner starts 20 users for 60 seconds on one function
-  Then  it records requests per second, median, p95, p99 and the error rate for that function
+  Then  it records actions and requests per second, median, p95, p99 and the error rate
   And   it records peak CPU and resident memory of the app process and of the database
 
 Scenario: a busy machine refuses to measure
@@ -168,10 +170,23 @@ measured, because a fast wrong answer would look like a fast tool.
 
 ### Numbers
 
-Per function and tool: requests per second, median, p95 and p99 response time, error rate (and
-error count). For a function of two requests (sign in, edit and save, create: open the page,
-then submit it), the figures are over all requests of the function together, so its requests
-per second count both and its percentiles mix the two. For the whole run per tool: peak CPU and
+Per function and tool: median, p95 and p99 response time, error rate (and error count), actions
+per second, requests per second and requests per action. An action is every request of one
+function, answered as expected, counted by the load script. For a function of two requests
+(sign in, edit and save, create: open the page, then submit it), the percentiles are over all
+requests of the function together and mix the two; a contender whose function takes a
+different number of requests (FastAdmin's create is one) is marked in the table, and
+actions per second is the rate to compare.
+
+The rates are bounded by the client. With think time the load is a closed loop: 20 users
+waiting 0.4 s on average offer at most 50 actions per second, whatever the tool, so at that
+load the latencies are the result and the rates follow from them. The summary prints this
+ceiling above the table. Throughput is a separate run without think time (`--wait 0,0`),
+whose summary says so.
+
+Every cell carries notes on what is not comparable: a JSON API instead of rendered HTML, a
+total that is estimated, cached or absent, Django's change form as the detail page, where
+the sign-in checks the password, and a search the trigram index did not serve. For the whole run per tool: peak CPU and
 peak resident memory of the app process (with its children, sampled every second with `psutil`)
 and of the database container (`docker stats`). Locust measures from the client side, on the
 same machine.
@@ -205,10 +220,22 @@ same machine.
   used and listed in `CONFIG.md`.
 - Same columns in the list, same searchable column, same filters where the tool has them.
 - No tool is handicapped by the shared indexes: every search must be SQL the `pg_trgm` index
-  serves (checked with `EXPLAIN`; Django needs a custom `ILIKE` lookup for it), and the 600-row
-  supplier relation loads lazily in every product form, as HyperAdmin does by default.
+  serves (Django needs a custom `ILIKE` lookup for it), and the 600-row supplier relation
+  loads lazily in every product form, as HyperAdmin does by default. Each run checks the
+  search: before the load, `verify.py` sends one search on its own and reads the trigram
+  index's scan counter and the product table's sequential-scan counter before and after it
+  (after 11 s, the time PostgreSQL takes to publish an idle session's counters). The counts
+  go into `results.json` (`search_plan`), and a search the index did not serve is named in the
+  summary.
+- A total cache only one tool has is not part of its comparison row. HyperAdmin's
+  `count_cache_ttl` would answer most of the supplier filter's totals from memory (600 keys),
+  so the comparison row runs without it and "HyperAdmin + count cache" is a row of its own,
+  with the expected hit rate in its notes (`apps/CONFIG.md`).
 - Passwords are hashed with Argon2 by every tool that leaves hashing to the application, so
-  sign-in compares like with like.
+  sign-in compares like with like. The login backends this benchmark writes run the check in a
+  worker thread, as an async application would; HyperAdmin's built-in backend runs it on the
+  event loop, as it ships. The WSGI baselines check on 15 threads at once (argon2-cffi
+  releases the GIL), so their sign-in uses more than one core; the summary says so.
 
 ### Honesty rules
 
@@ -242,10 +269,13 @@ No configuration changes. The runner's options are in `benchmarks/admin-comparis
 | A tool cannot do a function | "not supported" with a docs link in the table |
 | A function answers but shows the wrong rows | Failed with the reason, not measured |
 | Locust writes no figures (app crashed, timeout) | Failed with the first line of the error |
+| An app does not start, or crashes during its checks | Its remaining functions are failed with the reason; the run goes on with the next contender |
+| A check's request makes the app drop its connection | Every check request uses a new connection, so the next check reports its own answer |
 | The delete pool runs out during a run | Users idle; the count is in the run's JSON (`delete_pool_exhausted`) |
 | Docker is not installed | `--database-url` uses a PostgreSQL server you run |
 | The host is busy | The idle gate waits, then gives up and prints the busiest processes |
-| A run is interrupted | The app processes stop and the container is removed (`SIGTERM` unwinds like Ctrl-C) |
+| A run is interrupted | The app, Locust (its whole process group) and the container are stopped, also while the container starts; `results.json` and `summary.md` hold what was measured (`SIGTERM` unwinds like Ctrl-C) |
+| A pinned file changes | The contender's virtualenv is recreated (`uv venv --clear`) and synced to exactly the pinned set |
 
 ## Migration & Backward Compatibility
 
@@ -267,6 +297,8 @@ No migration required: nothing in the library changes.
 | Second of two runs counts | Same convention as `scripts/loadtest_scale.py`; the first warms caches | Mean of several runs |
 | Correctness check before the load | A wrong fast answer must not win | Status codes only |
 | One virtualenv per tool from pinned files | The tools' pins conflict | One shared environment |
+| HyperAdmin's count cache in a row of its own | The 600-supplier key space makes a 60 s cache answer most filtered totals; no other contender has one | One row with the cache on; one row with it off only |
+| Rates reported with their client-side ceiling, latency as the result | With think time the load is a closed loop, so the rate follows from the think time | Requests per second as the headline figure |
 | Flask-Admin and Django admin as baselines | The tools most users know or migrate from | SQLAlchemy-lane tools only |
 | WSGI baselines in uvicorn through `a2wsgi`, 15 threads | Same server stack and process model for every tool; 15 threads match the 15-connection ceiling of the async tools' pool | gunicorn with one `gthread` worker; Django as ASGI (serialises sync views) |
 | Django searches with a custom `ILIKE` lookup | Its default `icontains` is `UPPER(name::text) LIKE ...`, which the shared trigram index cannot serve; an extra index for one tool would break "same indexes" | Django's `icontains` on a sequential scan; an `UPPER(name)` trigram index for Django only |

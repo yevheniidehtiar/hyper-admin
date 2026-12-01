@@ -13,7 +13,11 @@ a template database, then per contender: create its virtualenv from ``envs/<tool
 worker, and run every function ``--repeats`` times through ``locustfile.py``; the last run
 counts. While Locust runs, the peak CPU and resident memory of the app process and of the
 database are sampled. Results land in ``--out``: one JSON file per run, ``results.json`` and
-``summary.md``.
+``summary.md``, written even when the run stops early.
+
+A contender that crashes or never starts gets "failed" cells with the reason, and the run goes
+on with the next one. Ctrl-C or ``SIGTERM`` stops the run: the app, Locust and the database
+container are stopped, and the report of what was measured so far is written.
 
 The numbers are only comparable on an idle machine: before every Locust run the idle gate of
 ``database.py`` waits for a quiet host (``--no-idle-gate`` skips it, for smoke runs only).
@@ -22,6 +26,7 @@ The numbers are only comparable on an idle machine: before every Locust run the 
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import hashlib
 import json
@@ -52,17 +57,32 @@ from database import (
 )
 from models import DEFAULT_PRODUCTS
 from seed import add_delete_pool, seed
-from tools import FUNCTIONS, LABELS, TOOLS, Context, Tool, Unsupported
+from tools import (
+    FILTERED_FUNCTIONS,
+    FUNCTIONS,
+    LABELS,
+    TOOLS,
+    Context,
+    Tool,
+    Unsupported,
+    cache_hit_rate,
+    count_cache_keys,
+)
 from verify import Checker
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
 BENCH_DIR = Path(__file__).resolve().parent
 ROOT = BENCH_DIR.parents[1]
 USERNAME = "bench"
 PASSWORD = "bench-password"  # noqa: S105 - the throwaway benchmark user
 MIB = 1024 * 1024
+WSGI_THREADS = 15
+
+
+class ContenderError(RuntimeError):
+    """A contender's app could not be started or measured; the run goes on without it."""
 
 
 def _log(message: str) -> None:
@@ -93,20 +113,83 @@ def parse_list(raw: str, allowed: tuple[str, ...] | list[str], what: str) -> lis
     return [n for n in allowed if n in names]
 
 
+def parse_wait(raw: str) -> tuple[float, float]:
+    """``(min, max)`` seconds of think time from ``"0.2,0.6"``."""
+    low, high = (float(x) for x in raw.split(","))
+    return low, high
+
+
+def offered_load(users: int, wait: str) -> str:
+    """What the load shape lets the figures say: the sentence above the table."""
+    low, high = parse_wait(wait)
+    mean = (low + high) / 2
+    if mean <= 0:
+        return (
+            f"Load: no think time. Each of the {users} users sends its next action as soon as "
+            "the last one is answered, so actions/s is the contender's throughput at "
+            f"{users} concurrent users."
+        )
+    return (
+        f"Load: a closed loop of {users} users, each waiting {low:g} to {high:g} s between "
+        f"actions, so the client offers at most {users / mean:.0f} actions/s whatever the "
+        f"contender (users / mean think time). Actions/s and req/s follow from that ceiling "
+        "and the latency: compare the latencies at this load, not the rates. For throughput, "
+        "run with `--wait 0,0`."
+    )
+
+
 def _ms(value: float) -> str:
     return f"{value:.0f} ms"
 
 
-def _cell_row(label: str, title: str, outcome: dict[str, Any]) -> str:
+def cell_notes(outcome: dict[str, Any], usual_requests: int | None) -> list[str]:
+    """The notes of a measured cell: the tool's own, the request count when it differs from
+    the other contenders', the expected count-cache hit rate and the search plan."""
+    notes = list(outcome.get("notes", []))
+    requests = outcome.get("requests_per_action")
+    if usual_requests is not None and requests is not None and requests != usual_requests:
+        plural = "s" if requests != 1 else ""
+        notes.append(f"{requests} request{plural} per action (others {usual_requests})")
+    cache = outcome.get("count_cache")
+    if cache:
+        rate = cache_hit_rate(cache["keys"], outcome["figures"]["rps"], cache["ttl"])
+        notes.append(f"expected cache hits about {rate:.0%} ({cache['keys']:,} keys)")
+    scans = outcome.get("search_plan")
+    if scans is not None:
+        if "error" in scans:
+            notes.append(f"search plan not probed: {scans['error']}")
+        elif not scans["served_by_trigram_index"]:
+            notes.append(
+                "search not served by the trigram index "
+                f"({scans['product_seq_scans']} sequential scans of product)"
+            )
+    return notes
+
+
+def _usual_requests(results: dict[str, dict[str, Any]], function: str) -> int | None:
+    """The most common number of requests per action of ``function`` over the contenders."""
+    counts = collections.Counter(
+        outcome["requests_per_action"]
+        for result in results.values()
+        if (outcome := result["functions"].get(function)) is not None
+        and "requests_per_action" in outcome
+    )
+    return counts.most_common(1)[0][0] if counts else None
+
+
+def _cell_row(label: str, title: str, outcome: dict[str, Any], usual: int | None) -> str:
     status = outcome["status"]
+    blank = " | " * 7
     if status == "unsupported":
-        return f"| {label} | {title} | not supported ([docs]({outcome['doc']})) | | | | |"
+        return f"| {label} | {title} | not supported ([docs]({outcome['doc']})){blank}|"
     if status == "failed":
-        return f"| {label} | {title} | failed: {outcome['reason']} | | | | |"
+        return f"| {label} | {title} | failed: {outcome['reason']}{blank}|"
     fig = outcome["figures"]
+    aps = f"{fig['aps']:.1f}" if "aps" in fig else "not counted"
     return (
-        f"| {label} | {title} | {fig['rps']:.1f} | {_ms(fig['p50'])} | {_ms(fig['p95'])} | "
-        f"{_ms(fig['p99'])} | {fig['error_rate']:.1%} ({fig['failures']}) |"
+        f"| {label} | {title} | {_ms(fig['p50'])} | {_ms(fig['p95'])} | {_ms(fig['p99'])} | "
+        f"{fig['error_rate']:.1%} ({fig['failures']}) | {aps} | {fig['rps']:.1f} | "
+        f"{outcome.get('requests_per_action', '')} | {'; '.join(cell_notes(outcome, usual))} |"
     )
 
 
@@ -124,21 +207,32 @@ def render_summary(results: dict[str, dict[str, Any]], facts: dict[str, Any]) ->
         (
             f"{facts['rows']:,} products, {facts['users']} users (ramp {facts['ramp']:.0f} s), "
             f"{facts['seconds']:.0f} s per function, last of {facts['repeats']} runs, one "
-            f"uvicorn worker per app, page size 25, {facts['database']}, {facts['machine']}. "
+            f"uvicorn worker per app, page size 25, {facts.get('database', 'no database')}, "
+            f"{facts['machine']}. "
             f"Idle gate: {'on' if facts['idle_gate'] else 'OFF (numbers not comparable)'}."
         ),
         "",
-        "Method: docs/specs/admin-comparison-benchmark.md. Configs: apps/CONFIG.md.",
+        offered_load(facts["users"], facts.get("wait", "0.2,0.6")),
         "",
-        "| Function | Contender | req/s | Median | p95 | p99 | Errors |",
-        "|---|---|---:|---:|---:|---:|---:|",
+        (
+            "Method: docs/specs/admin-comparison-benchmark.md. Configs: apps/CONFIG.md. "
+            "Latencies are over every request of the function; an action is all the requests "
+            "of one function (Req/action), so compare actions/s across contenders."
+        ),
+        "",
+        (
+            "| Function | Contender | Median | p95 | p99 | Errors | Actions/s | req/s "
+            "| Req/action | Notes |"
+        ),
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for function in facts["functions"]:
+        usual = _usual_requests(results, function)
         for result in results.values():
             outcome = result["functions"].get(function)
             if outcome is not None:
                 title = f"{result['title']} {result['version']}"
-                lines.append(_cell_row(LABELS[function], title, outcome))
+                lines.append(_cell_row(LABELS[function], title, outcome, usual))
     lines += [
         "",
         "| Contender | App CPU peak | App RSS peak | DB CPU peak | DB memory peak |",
@@ -151,6 +245,17 @@ def render_summary(results: dict[str, dict[str, Any]], facts: dict[str, Any]) ->
             f"{_peak(res.get('app_rss'), 'B')} | {_peak(res.get('db_cpu'), '%')} | "
             f"{_peak(res.get('db_mem'), 'B')} |"
         )
+    caveats = [c for result in results.values() for c in result.get("caveats", [])]
+    if any(result.get("wsgi") for result in results.values()):
+        caveats.append(
+            f"The WSGI baselines run each request on one of {WSGI_THREADS} threads in one "
+            "process. argon2-cffi and libpq release the GIL, so they check passwords and wait "
+            "for the database on several cores at once, and their app CPU can pass 100 %; the "
+            "ASGI apps run Python on one core (sign-in: see Notes)."
+        )
+    if caveats:
+        lines += ["", "Read before comparing:", ""]
+        lines += [f"- {caveat}" for caveat in caveats]
     return "\n".join(lines) + "\n"
 
 
@@ -167,14 +272,113 @@ def merge_peaks(peaks: list[dict[str, float | None]]) -> dict[str, float | None]
     return merged
 
 
+def requests_per_action(tool: Tool, function: str, rows: int) -> int | None:
+    """How many requests one action of ``function`` sends (``None``: not supported)."""
+    if function == "sign_in":
+        return 2  # the login page, then the credentials
+    plan = tool.plan(function, _probe_context(rows))
+    return None if isinstance(plan, Unsupported) else len(plan)
+
+
+def describe(tool: Tool, function: str, rows: int) -> dict[str, Any]:
+    """What the report prints next to a cell of ``tool``, whatever its figures."""
+    info: dict[str, Any] = {
+        "notes": tool.notes(function, rows),
+        "requests_per_action": requests_per_action(tool, function, rows),
+    }
+    if tool.count_cache_ttl and function in FILTERED_FUNCTIONS:
+        info["count_cache"] = {
+            "ttl": tool.count_cache_ttl,
+            "keys": count_cache_keys(function, rows),
+        }
+    return info
+
+
+def new_result(tool: Tool, version: str) -> dict[str, Any]:
+    """The empty result of a contender, filled in as its functions are measured."""
+    return {
+        "title": tool.title,
+        "version": version,
+        "functions": {},
+        "resources": {},
+        "caveats": [tool.caveat] if tool.caveat else [],
+        "wsgi": tool.wsgi,
+    }
+
+
+def fail_remaining(
+    tool: Tool, functions: list[str], result: dict[str, Any], reason: str, rows: int
+) -> None:
+    """Give every function of ``tool`` not measured yet a "failed" (or "not supported") cell."""
+    for function in functions:
+        if function in result["functions"]:
+            continue
+        plan = [] if function == "sign_in" else tool.plan(function, _probe_context(rows))
+        if isinstance(plan, Unsupported):
+            outcome = {"status": "unsupported", "doc": plan.doc, "reason": plan.reason}
+        else:
+            outcome = {"status": "failed", "reason": reason}
+        result["functions"][function] = outcome
+
+
+# -- processes -----------------------------------------------------------------------------
+
+
+def _kill_group(proc: subprocess.Popen[Any]) -> None:
+    """Stop ``proc`` and everything it started (its own process group)."""
+    for sig, wait in ((signal.SIGTERM, 10.0), (signal.SIGKILL, 5.0)):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, sig)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=wait)
+            return
+
+
+def run_group(
+    argv: Sequence[str], *, cwd: Path, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """``subprocess.run`` in a process group of its own, killed as a whole on any exception.
+
+    ``subprocess.run`` kills only the child it started; a grandchild (a wrapper's child, a
+    worker) would outlive a Ctrl-C or ``SIGTERM`` of the runner and keep loading the host.
+    """
+    proc = subprocess.Popen(  # noqa: S603 - fixed argv
+        list(argv),
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate()
+    except BaseException:
+        _kill_group(proc)
+        raise
+    return subprocess.CompletedProcess(list(argv), proc.returncode, out, err)
+
+
+def keep_awake() -> subprocess.Popen[bytes] | None:
+    """On macOS, keep the host from idle sleep until this process exits.
+
+    An idle Mac can sleep mid-run: the clock stops and the run measures nothing.
+    ``caffeinate -w`` watches this process and ends with it, however it ends.
+    """
+    caffeinate = Path("/usr/bin/caffeinate")
+    if not caffeinate.exists():
+        return None
+    return subprocess.Popen([str(caffeinate), "-i", "-w", str(os.getpid())])  # noqa: S603
+
+
 # -- contender environment and app ---------------------------------------------------------
 
 
-def ensure_venv(key: str, python: str, venvs: Path) -> Path:
-    """The interpreter of ``key``'s virtualenv, built from ``envs/<key>.txt`` when it changed."""
-    requirements = BENCH_DIR / "envs" / f"{key}.txt"
+def ensure_venv(name: str, python: str, venvs: Path) -> Path:
+    """The interpreter of the virtualenv of ``envs/<name>.txt``, rebuilt when it changed."""
+    requirements = BENCH_DIR / "envs" / f"{name}.txt"
     digest = hashlib.sha256(requirements.read_bytes() + python.encode()).hexdigest()
-    venv = venvs / key
+    venv = venvs / name
     marker = venv / ".requirements.sha256"
     interpreter = venv / "bin" / "python"
     if marker.exists() and marker.read_text() == digest and interpreter.exists():
@@ -184,9 +388,13 @@ def ensure_venv(key: str, python: str, venvs: Path) -> Path:
         msg = "uv is not on PATH: it builds the contender environments"
         raise SystemExit(msg)
     _log(f"   building {venv} from {requirements.name}")
-    subprocess.run([uv, "venv", "--quiet", "--python", python, str(venv)], check=True)  # noqa: S603
+    # --clear: an earlier pin, Python or a failed install left a venv there; start over.
     subprocess.run(  # noqa: S603 - fixed argv
-        [uv, "pip", "install", "--quiet", "--python", str(interpreter), "-r", str(requirements)],
+        [uv, "venv", "--quiet", "--clear", "--python", python, str(venv)], check=True
+    )
+    # sync, not install: exactly the pinned set, nothing left from an earlier file.
+    subprocess.run(  # noqa: S603 - fixed argv
+        [uv, "pip", "sync", "--quiet", "--python", str(interpreter), str(requirements)],
         check=True,
     )
     marker.write_text(digest)
@@ -195,15 +403,15 @@ def ensure_venv(key: str, python: str, venvs: Path) -> Path:
 
 @contextlib.contextmanager
 def app_process(
-    interpreter: Path, key: str, database_url: str, log: Path
+    interpreter: Path, tool: Tool, database_url: str, log: Path
 ) -> Iterator[tuple[str, int]]:
-    """Start ``apps/<key>_app.py`` with one uvicorn worker; yield its URL and process id."""
+    """Start ``apps/<app>_app.py`` with one uvicorn worker; yield its URL and process id."""
     port = free_port()
     with log.open("w") as out:
         proc = subprocess.Popen(  # noqa: S603 - fixed argv
             [
                 str(interpreter),
-                *("-m", "uvicorn", f"apps.{key}_app:app"),
+                *("-m", "uvicorn", f"apps.{tool.app_key}_app:app"),
                 *("--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"),
             ],
             cwd=BENCH_DIR,
@@ -213,6 +421,7 @@ def app_process(
                 "BENCH_DATABASE_URL": database_url,
                 "BENCH_USERNAME": USERNAME,
                 "BENCH_PASSWORD": PASSWORD,
+                **tool.app_env,
             },
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -222,17 +431,17 @@ def app_process(
         for _ in range(120):
             with (
                 contextlib.suppress(OSError),
-                urllib.request.urlopen(base + TOOLS[key].login_path, timeout=2) as resp,  # noqa: S310
+                urllib.request.urlopen(base + tool.login_path, timeout=2) as resp,  # noqa: S310
             ):
                 if resp.status == 200:  # noqa: PLR2004 - HTTP OK
                     break
             if proc.poll() is not None:
-                msg = f"{key} app exited, see {log}"
-                raise SystemExit(msg)
+                msg = f"the app exited at start-up, see {log}"
+                raise ContenderError(msg)
             time.sleep(1)
         else:
-            msg = f"{key} app did not come up, see {log}"
-            raise SystemExit(msg)
+            msg = f"the app did not answer its login page in 120 s, see {log}"
+            raise ContenderError(msg)
         yield base, proc.pid
     finally:
         proc.terminate()
@@ -293,12 +502,9 @@ def run_locust(
     key: str, function: str, base: str, out: Path, args: argparse.Namespace, extra: dict[str, str]
 ) -> dict[str, Any]:
     out.unlink(missing_ok=True)
-    # An idle Mac can sleep mid-run: the clock stops and the run measures nothing.
-    awake = ["/usr/bin/caffeinate", "-i"] if Path("/usr/bin/caffeinate").exists() else []
     spawn_rate = max(args.users / max(args.ramp, 0.1), 0.1)
-    run = subprocess.run(  # noqa: S603 - fixed argv
+    run = run_group(
         [
-            *awake,
             *(sys.executable, "-m", "locust"),
             *("-f", str(BENCH_DIR / "locustfile.py"), "--headless", "--only-summary"),
             *("-u", str(args.users), "-r", f"{spawn_rate:.3f}"),
@@ -320,9 +526,6 @@ def run_locust(
             "BENCH_WAIT": args.wait,
             **extra,
         },
-        capture_output=True,
-        text=True,
-        check=False,
     )
     if not out.exists():
         msg = f"locust {key} {function} wrote no figures:\n{run.stderr[-2000:]}"
@@ -338,20 +541,22 @@ def measure_tool(
     server: Server,
     args: argparse.Namespace,
     gate: Gate | None,
-) -> dict[str, Any]:
+    result: dict[str, Any],
+) -> None:
+    """Check and measure every function of ``tool``, filling ``result`` as it goes."""
     key = tool.key
     database = f"bench_{key}"
     server.recreate(database, TEMPLATE_DB)
-    outcomes: dict[str, Any] = {}
-    peaks: list[dict[str, float | None]] = []
+    outcomes: dict[str, Any] = result["functions"]
     run_dir = args.out / key
     run_dir.mkdir(parents=True, exist_ok=True)
-    with app_process(interpreter, key, server.url(database, "asyncpg"), run_dir / "app.log") as (
+    with app_process(interpreter, tool, server.url(database, "asyncpg"), run_dir / "app.log") as (
         base,
         pid,
     ):
         problems = Checker(tool, base, server.url(database), args.rows, USERNAME, PASSWORD)
         checks = problems.check_all(functions)
+        result["search_plan"] = problems.search_plan
         for function in functions:
             # Every tool signs in (the method requires login); the rest may be unsupported.
             plan = [] if function == "sign_in" else tool.plan(function, _probe_context(args.rows))
@@ -390,24 +595,40 @@ def measure_tool(
                 (run_dir / f"{function}-{i + 1}.json").write_text(json.dumps(figures, indent=2))
                 fig = figures["figures"]
                 _log(
-                    f"   {key} {function} run {i + 1}: {fig['rps']:.1f} req/s, "
-                    f"median {fig['p50']:.0f} ms, p95 {fig['p95']:.0f} ms, "
-                    f"errors {fig['error_rate']:.1%}"
+                    f"   {key} {function} run {i + 1}: {fig.get('aps', 0):.1f} actions/s, "
+                    f"{fig['rps']:.1f} req/s, median {fig['p50']:.0f} ms, "
+                    f"p95 {fig['p95']:.0f} ms, errors {fig['error_rate']:.1%}"
                 )
-                outcomes[function] = {"status": "ok", **figures}  # the last run counts
+                # The last run counts.
+                outcomes[function] = {
+                    "status": "ok",
+                    **figures,
+                    **describe(tool, function, args.rows),
+                }
+                if function == "search":
+                    outcomes[function]["search_plan"] = problems.search_plan
             if outcomes[function]["status"] == "ok":
-                peaks.append(outcomes[function]["resources"])
-    return {
-        "title": tool.title,
-        "version": pinned_version((BENCH_DIR / "envs" / f"{key}.txt").read_text(), tool.package),
-        "functions": outcomes,
-        "resources": merge_peaks(peaks),
-    }
+                result["resources"] = merge_peaks(
+                    [result["resources"], outcomes[function]["resources"]]
+                )
 
 
 def _probe_context(rows: int) -> Context:
     """A context to ask a tool whether it supports a function at all."""
     return Context(rows=rows, rng=random.Random(0), delete_id=1)  # noqa: S311 - not security
+
+
+def _reason(exc: BaseException) -> str:
+    lines = str(exc).strip().splitlines()
+    return f"{type(exc).__name__}: {lines[0] if lines else 'no message'}"
+
+
+def write_report(out: Path, results: dict[str, dict[str, Any]], facts: dict[str, Any]) -> str:
+    """Write ``results.json`` and ``summary.md``; return the summary."""
+    (out / "results.json").write_text(json.dumps({"facts": facts, "results": results}, indent=2))
+    summary = render_summary(results, facts)
+    (out / "summary.md").write_text(summary)
+    return summary
 
 
 # -- main ----------------------------------------------------------------------------------
@@ -436,7 +657,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--warmup", type=float, default=5.0, help="seconds after the ramp")
     parser.add_argument("--duration", type=float, default=60.0, help="seconds per function")
     parser.add_argument("--repeats", type=int, default=2)
-    parser.add_argument("--wait", default="0.2,0.6", help="think time between tasks, min,max s")
+    parser.add_argument(
+        "--wait",
+        default="0.2,0.6",
+        help="think time between a user's actions, min,max s (0,0 measures throughput)",
+    )
     parser.add_argument("--delete-pool", type=int, default=50_000, help="rows to delete")
     parser.add_argument("--python", default="3.12", help="Python of the contender venvs")
     parser.add_argument("--database-url", help="a PostgreSQL server to use instead of Docker")
@@ -460,6 +685,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         tools = parse_list(args.tools, list(TOOLS), "tools")
         functions = parse_list(args.functions, FUNCTIONS, "functions")
+        parse_wait(args.wait)
     except ValueError as exc:
         parser.error(str(exc))
     gate = (
@@ -482,24 +708,35 @@ def main(argv: list[str] | None = None) -> None:
     results: dict[str, dict[str, Any]] = {}
     # SIGTERM unwinds like Ctrl-C, so the apps stop and the container is removed.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    server: Server = ExternalPostgres(args.database_url) if args.database_url else DockerPostgres()
+    awake = keep_awake()
+    server: Server | None = None
     try:
+        server = ExternalPostgres(args.database_url) if args.database_url else DockerPostgres()
         facts["database"] = server.version()
         started = time.perf_counter()
         counts = seed(server.recreate(TEMPLATE_DB), args.rows)
         facts["seed"] = {"rows": counts, "seconds": round(time.perf_counter() - started, 1)}
         _log(f"== seeded {sum(counts.values()):,} rows in {facts['seed']['seconds']} s")
         for key in tools:
+            tool = TOOLS[key]
+            own = [f for f in functions if tool.measures(f)]
+            if not own:
+                continue
             _log(f"== {key}")
-            interpreter = ensure_venv(key, args.python, args.out / "venvs")
-            results[key] = measure_tool(TOOLS[key], functions, interpreter, server, args, gate)
+            requirements = (BENCH_DIR / "envs" / f"{tool.app_key}.txt").read_text()
+            result = results[key] = new_result(tool, pinned_version(requirements, tool.package))
+            try:
+                interpreter = ensure_venv(tool.app_key, args.python, args.out / "venvs")
+                measure_tool(tool, own, interpreter, server, args, gate, result)
+            except Exception as exc:
+                _log(f"   {key} stopped: {_reason(exc)}")
+                fail_remaining(tool, own, result, _reason(exc), args.rows)
     finally:
-        server.stop()
-        (args.out / "results.json").write_text(
-            json.dumps({"facts": facts, "results": results}, indent=2)
-        )
-    summary = render_summary(results, facts)
-    (args.out / "summary.md").write_text(summary)
+        if server is not None:
+            server.stop()
+        if awake is not None:
+            awake.terminate()
+        summary = write_report(args.out, results, facts)
     _log("\n" + summary)
 
 

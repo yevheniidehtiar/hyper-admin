@@ -136,6 +136,17 @@ class DockerPostgres(Server):
         self.admin_url = (
             f"postgresql+psycopg://{PG_USER}:{PG_PASSWORD}@127.0.0.1:{self.port}/postgres"
         )
+        try:
+            self._start()
+        except BaseException:
+            # Ctrl-C, SIGTERM or a timeout while the image is pulled or the server starts:
+            # ``--rm`` removes a container only once it stops, so remove it before giving up
+            # (``docker rm -f`` of a container never created does nothing).
+            self.stop()
+            raise
+
+    def _start(self) -> None:
+        docker = self.docker
         subprocess.run(  # noqa: S603 - fixed argv
             [
                 *(docker, "run", "-d", "--rm", "--name", self.name),
@@ -158,7 +169,6 @@ class DockerPostgres(Server):
                 break
             time.sleep(1)
         else:
-            self.stop()
             msg = "PostgreSQL did not become ready"
             raise SystemExit(msg)
         time.sleep(2)  # the image restarts the server once after its init scripts

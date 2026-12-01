@@ -36,6 +36,9 @@ if TYPE_CHECKING:
 
 USERNAME = os.environ.get("BENCH_USERNAME", "bench")
 PASSWORD = os.environ.get("BENCH_PASSWORD", "bench-password")
+# 0 (the default, off) for the comparison row; the "HyperAdmin + count cache" row sets 60, the
+# guide's value, and is published as a row of its own (apps/CONFIG.md).
+COUNT_CACHE_TTL = int(os.environ.get("BENCH_COUNT_CACHE_TTL", "0"))
 
 # SQLAlchemy's default pool (5 + 10 overflow), the same for every contender.
 engine = create_async_engine(os.environ["BENCH_DATABASE_URL"])
@@ -57,7 +60,9 @@ class ProductAdmin(ModelAdmin):
         list_select_related=["supplier"],
         search_fields=["name"],
         list_filter=["supplier_id", DateRangeFilter(field="created_on", presets=())],
-        count_cache_ttl=60,
+        count_cache_ttl=COUNT_CACHE_TTL,
+        # Below the guide's 1_000_000 on purpose: the seeded table is 1,000,000 rows, so at
+        # that value the estimate would depend on the planner's sample (apps/CONFIG.md).
         count_estimate_threshold=100_000,
     )
 

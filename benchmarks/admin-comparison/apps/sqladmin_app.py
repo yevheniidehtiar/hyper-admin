@@ -17,6 +17,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import anyio.to_thread
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import FastAPI
@@ -66,8 +67,11 @@ class PasswordAuth(AuthenticationBackend):
             ).scalar_one_or_none()
         if user is None:
             return False
+        # Off the event loop, as an async application runs a CPU-bound check (apps/CONFIG.md).
         try:
-            hasher.verify(user.password_hash, str(form.get("password", "")))
+            await anyio.to_thread.run_sync(
+                hasher.verify, user.password_hash, str(form.get("password", ""))
+            )
         except VerificationError:
             return False
         request.session.update({"user_id": user.id})
