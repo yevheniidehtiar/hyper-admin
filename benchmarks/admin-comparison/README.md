@@ -7,7 +7,8 @@ with about 1 million products. The rules (contenders, functions, load, fairness)
 every non-default setting of every tool is in [`apps/CONFIG.md`](apps/CONFIG.md).
 
 Built: HyperAdmin, SQLAdmin, Starlette-Admin and FastAdmin (keys `hyperadmin`, `sqladmin`,
-`starlette_admin`, `fastadmin`), and the two WSGI baselines Flask-Admin and Django admin
+`starlette_admin`, `fastadmin`), HyperAdmin again with its count cache on as a row of its own
+(`hyperadmin_cached`, filtered lists only), and the two WSGI baselines Flask-Admin and Django admin
 (`flask_admin`, `django_admin`), served by the same uvicorn worker through `a2wsgi`
 (see `apps/CONFIG.md`).
 
@@ -34,13 +35,19 @@ What `run.py` does:
 3. Per contender: builds `reports/admin-comparison/venvs/<tool>` from `envs/<tool>.txt` with
    `uv` (rebuilt only when the file changes), copies the template into a fresh database, and
    starts `apps/<tool>_app.py` with one uvicorn worker.
-4. Sends every function once and checks the answer against the database (`verify.py`). A
-   function that shows the wrong rows is reported as failed and not measured.
+4. Sends every function once and checks the answer against the database (`verify.py`): rows,
+   total, saved values. A function that shows the wrong rows is reported as failed and not
+   measured. One more search, sent alone, records whether the trigram index served it.
 5. Runs every function `--repeats` times (2) through `locustfile.py`; the last run counts. Before
    each run the idle gate waits for a quiet host. Peak CPU and memory of the app and of the
    database are sampled during the run.
 6. Writes `--out` (`reports/admin-comparison/`): `<tool>/<function>-<n>.json` per run,
-   `<tool>/app.log`, `results.json` and `summary.md`.
+   `<tool>/app.log`, `results.json` and `summary.md`, also when the run stops early. A
+   contender that does not start gets failed cells and the run goes on.
+
+The default load has think time (0.2 to 0.6 s), so the rates are bounded by the client and
+the latencies are the result; `summary.md` prints the ceiling. For throughput, run again
+with `--wait 0,0` into another `--out`.
 
 Main options (`run.py --help` lists them all):
 
@@ -51,6 +58,7 @@ Main options (`run.py --help` lists them all):
 | `--rows` | 1000000 | Products in the main table |
 | `--users`, `--ramp`, `--warmup`, `--duration` | 20, 10 s, 5 s, 60 s | Load shape |
 | `--repeats` | 2 | Runs per function; the last counts |
+| `--wait` | 0.2,0.6 | Think time between a user's actions, min and max seconds; `0,0` for throughput |
 | `--database-url` | none | A PostgreSQL server to use instead of Docker (needs `CREATE DATABASE`) |
 | `--python` | 3.12 | Python of the contender virtualenvs |
 | `--no-idle-gate` | gate on | Skip the quiet-host wait (smoke runs only) |
@@ -66,7 +74,7 @@ Main options (`run.py --help` lists them all):
 | `verify.py` | The correctness check before the load |
 | `locustfile.py` | The one Locust scenario: one function per run |
 | `run.py` | Everything above in order, and the report |
-| `apps/<tool>_app.py` | The contender's app over the shared models |
+| `apps/<app>_app.py` | The contender's app over the shared models |
 | `apps/django_bench/` | Django admin's app: unmanaged models of the shared tables, its admin and URLs |
 | `apps/CONFIG.md` | Every non-default setting per contender, with the doc link |
 | `envs/<tool>.txt` | The contender's pinned dependency set |

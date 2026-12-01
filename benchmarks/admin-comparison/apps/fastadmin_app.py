@@ -29,6 +29,7 @@ os.environ.setdefault("ADMIN_SESSION_COOKIE_SECURE", "false")
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
+import anyio.to_thread
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastadmin import SqlAlchemyModelAdmin, register
@@ -82,8 +83,9 @@ class BenchUserAdmin(SqlAlchemyModelAdmin):
             ).scalar_one_or_none()
         if user is None:
             return None
+        # Off the event loop, as an async application runs a CPU-bound check (apps/CONFIG.md).
         try:
-            hasher.verify(user.password_hash, password)
+            await anyio.to_thread.run_sync(hasher.verify, user.password_hash, password)
         except VerificationError:
             return None
         return user.id

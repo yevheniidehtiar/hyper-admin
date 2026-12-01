@@ -11,6 +11,10 @@ The requests come from ``tools.py``. Every user signs in once in ``on_start`` (f
 ``BENCH_WARMUP`` seconds, resets the statistics, measures for ``BENCH_SECONDS`` and writes the
 figures of the function's requests to ``BENCH_OUT`` (JSON) before it stops. Requests named
 with a leading ``_`` (the sign-in of the other functions) never reach the figures.
+
+Besides the requests, the run counts completed actions: one action is every request of the
+function, answered as expected. ``aps`` (actions per second) compares contenders whose
+function takes a different number of requests (``requests_per_action``).
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ PERCENTILES = (0.5, 0.95, 0.99)
 _ready = 0  # users that finished on_start
 _delete_ids = iter(range(_DELETE_FIRST, _DELETE_LAST + 1))
 _pool_exhausted = 0
+_actions = 0  # actions completed since the statistics were last reset
 
 
 class AdminUser(HttpUser):
@@ -91,9 +96,10 @@ class AdminUser(HttpUser):
 
     @task
     def run_function(self) -> None:
-        global _pool_exhausted  # noqa: PLW0603 - per-process counter
+        global _pool_exhausted, _actions  # noqa: PLW0603 - per-process counters
         if FUNCTION == "sign_in":
-            self._sign_in(FUNCTION)
+            if self._sign_in(FUNCTION):
+                _actions += 1
             return
         ctx = Context(rows=ROWS, rng=self.rng)
         if FUNCTION == "delete":
@@ -109,10 +115,13 @@ class AdminUser(HttpUser):
         for call in calls:
             if not self._send(call, FUNCTION):
                 return
+        _actions += 1
 
 
-def _row(entry: Any, seconds: float) -> dict[str, Any]:
+def _row(entry: Any, seconds: float, actions: int) -> dict[str, Any]:
     return {
+        "actions": actions,
+        "aps": actions / seconds,
         "requests": entry.num_requests,
         "failures": entry.num_failures,
         "rps": entry.num_requests / seconds,
@@ -122,13 +131,16 @@ def _row(entry: Any, seconds: float) -> dict[str, Any]:
 
 
 def _measure(environment: Any) -> None:
+    global _actions  # noqa: PLW0603 - per-process counter
     while _ready < USERS:
         gevent.sleep(0.1)
     gevent.sleep(WARMUP)
     environment.runner.stats.reset_all()
+    _actions = 0
     started = time.monotonic()
     gevent.sleep(SECONDS)
     seconds = time.monotonic() - started
+    actions = _actions
     stats = environment.runner.stats
     entries = [
         entry
@@ -149,7 +161,7 @@ def _measure(environment: Any) -> None:
                 "function": FUNCTION,
                 "users": USERS,
                 "seconds": seconds,
-                "figures": _row(function, seconds),
+                "figures": _row(function, seconds, actions),
                 "errors": errors[:20],
                 "delete_pool_exhausted": _pool_exhausted,
             },

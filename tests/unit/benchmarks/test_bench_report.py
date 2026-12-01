@@ -85,14 +85,20 @@ def test_the_summary_shows_figures_unsupported_and_failed_cells() -> None:
 
     assert summary.startswith("# Admin comparison, 2026-12-01\n")
     assert "1,000,000 products, 20 users (ramp 10 s), 60 s per function, last of 2 runs" in summary
-    assert "| Sign in | Tool 1.2.3 | 41.2 | 12 ms | 30 ms | 55 ms | 0.0% (0) |" in summary
-    assert (
+    assert "| Sign in | Tool 1.2.3 | 12 ms | 30 ms | 55 ms | 0.0% (0) | not counted | 41.2 |" in (
+        summary
+    )
+    unsupported = next(line for line in summary.splitlines() if "Substring search" in line)
+    assert unsupported.startswith(
         "| Substring search | Tool 1.2.3 | not supported ([docs](https://example.org/search))"
-        in (summary)
     )
-    assert (
-        "| Filter by date range | Tool 1.2.3 | failed: 2026 is missing from the page |" in summary
+    failed = next(line for line in summary.splitlines() if "Filter by date range" in line)
+    assert failed.startswith(
+        "| Filter by date range | Tool 1.2.3 | failed: 2026 is missing from the page |"
     )
+    # Every row has the ten columns of the header, whatever its status.
+    header = next(line for line in summary.splitlines() if line.startswith("| Function"))
+    assert unsupported.count("|") == failed.count("|") == header.count("|") == 11
     assert "Delete" not in summary  # selected but never reached: no row is invented
     assert "| Tool 1.2.3 | 97 % | 150 MiB | not measured | not measured |" in summary
     assert "Idle gate: on." in summary

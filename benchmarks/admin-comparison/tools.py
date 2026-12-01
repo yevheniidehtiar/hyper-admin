@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn
 
 from models import DAYS, FIRST_DAY, SUPPLIERS, WAREHOUSES, name_for, sku_for
 
@@ -57,6 +57,10 @@ PAGE_SIZE = 25
 #: The deep page starts at this offset, or half the table when it is smaller.
 DEEP_OFFSET = 500_000
 DATE_WINDOW_DAYS = 7
+#: HyperAdmin's ``count_estimate_threshold`` in ``apps/hyperadmin_app.py``.
+COUNT_ESTIMATE_THRESHOLD = 100_000
+#: Distinct search terms: :func:`search_term` keeps five digits of a product number.
+SEARCH_TERMS = 100_000
 
 
 @dataclass(frozen=True)
@@ -128,13 +132,35 @@ def product_values(ctx: Context, product_id: int | None = None) -> dict[str, str
 
 
 class Tool:
-    """One contender: its package, its sign-in form and its URL for each function."""
+    """One contender: its package, its sign-in form and its URL for each function.
+
+    Besides the requests, a tool says what its cells are not comparable on (``api``, the kind
+    of list total, how it checks a password), so the report can print it next to the numbers.
+    """
 
     key: str
     title: str
     package: str
     docs: str
     login_path: str
+    #: The app and its pins: ``apps/<app>_app.py`` and ``envs/<app>.txt`` (``None``: the key).
+    #: Two rows of one tool share them and differ in ``app_env``.
+    app: str | None = None
+    #: Extra environment of the app process.
+    app_env: ClassVar[dict[str, str]] = {}
+    #: The functions this row measures (``None``: every function of the method).
+    only: frozenset[str] | None = None
+    #: What the measured responses are: rendered ``"HTML"``, or ``"JSON"`` from the API a
+    #: single-page app calls.
+    api: str = "HTML"
+    #: Seconds a filtered list total is cached (0: counted on every request).
+    count_cache_ttl: int = 0
+    #: A WSGI app served on a thread pool (``apps/CONFIG.md``), not an ASGI one.
+    wsgi: bool = False
+    #: Where the sign-in checks the Argon2 hash, shown next to the sign-in figures.
+    login_note: str = ""
+    #: A difference printed under the summary table whenever this row is in it.
+    caveat: str = ""
     #: Regex whose group 1 is the CSRF token on the login page, and the header that carries
     #: it on later unsafe requests. ``None`` when the tool has no CSRF protection.
     csrf_pattern: str | None = None
@@ -161,6 +187,39 @@ class Tool:
             return call
         return replace(call, data={**call.data, self.csrf_field: token})
 
+    @property
+    def app_key(self) -> str:
+        """The name of the app module and of the requirements file."""
+        return self.app or self.key
+
+    def measures(self, function: str) -> bool:
+        """Whether this row has a cell for ``function``."""
+        return self.only is None or function in self.only
+
+    def total(self, function: str, rows: int) -> str | None:  # noqa: ARG002 - for overrides
+        """How the list page of ``function`` shows its total.
+
+        ``"exact"``, ``"estimate"`` (marked as one) or ``"none"``; ``None`` for a function
+        that is not a list.
+        """
+        return "exact" if function in LIST_FUNCTIONS else None
+
+    def notes(self, function: str, rows: int) -> list[str]:
+        """What a reader must know to compare this cell with the other contenders'."""
+        notes = []
+        if self.api != "HTML":
+            notes.append(f"{self.api} API, not rendered HTML")
+        if function == "sign_in" and self.login_note:
+            notes.append(self.login_note)
+        kind = self.total(function, rows)
+        if kind == "estimate":
+            notes.append("total: the planner's estimate, marked ~")
+        elif kind == "none":
+            notes.append("no total")
+        if self.count_cache_ttl and function in FILTERED_FUNCTIONS:
+            notes.append(f"total cached {self.count_cache_ttl} s")
+        return notes
+
     def login(self, username: str, password: str, token: str) -> Call:
         raise NotImplementedError
 
@@ -176,7 +235,19 @@ class HyperAdmin(Tool):
     login_path = "/admin/login"
     csrf_pattern = r'name="csrf_token" value="([^"]+)"'
     csrf_header = "X-CSRF-Token"
+    login_note = "Argon2 checked on the event loop (built-in SessionAuthBackend)"
+    caveat = (
+        "HyperAdmin: an unfiltered list of 100,000 rows or more shows the planner's estimate, "
+        "marked ~ (`count_estimate_threshold`); a search or filter counts exactly on every "
+        "request in this row (`count_cache_ttl` off). Its built-in login checks Argon2 on the "
+        "event loop, so concurrent sign-ins queue behind each other."
+    )
     _list = "/admin/product"
+
+    def total(self, function: str, rows: int) -> str | None:
+        if function in UNFILTERED_FUNCTIONS and rows >= COUNT_ESTIMATE_THRESHOLD:
+            return "estimate"
+        return super().total(function, rows)
 
     def login(self, username: str, password: str, token: str) -> Call:
         data = {"username": username, "password": password, "csrf_token": token}
@@ -190,7 +261,7 @@ class HyperAdmin(Tool):
         }
 
     def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
-        if function in _LIST_FUNCTIONS:
+        if function in LIST_FUNCTIONS:
             return [Call("GET", self._list, params=self._list_params(function, ctx))]
         if function == "detail":
             return [Call("GET", f"{self._list}/{ctx.rng.randint(1, ctx.rows)}")]
@@ -227,12 +298,34 @@ class HyperAdmin(Tool):
         return {}
 
 
+class HyperAdminCached(HyperAdmin):
+    """HyperAdmin again, with the guide's count cache: a row of its own, filtered lists only.
+
+    No other contender caches a total, and the benchmark's key space is small (600
+    suppliers), so the cache would decide the comparison row; it is published beside it.
+    """
+
+    key = "hyperadmin_cached"
+    title = "HyperAdmin + count cache"
+    app = "hyperadmin"
+    app_env: ClassVar[dict[str, str]] = {"BENCH_COUNT_CACHE_TTL": "60"}
+    only = frozenset({"search", "filter_fk", "filter_date"})
+    count_cache_ttl = 60
+    caveat = (
+        "HyperAdmin + count cache: the same app with `count_cache_ttl=60`, the guide's option, "
+        "measured on the search and the two filters. The hit rate in Notes follows from the key "
+        "space of the method (600 suppliers, 2,183 date windows, up to 100,000 search terms) "
+        "and the measured rate; a workload with more distinct filters hits the cache less."
+    )
+
+
 class SQLAdmin(Tool):
     key = "sqladmin"
     title = "SQLAdmin"
     package = "sqladmin"
     docs = "https://aminalaee.github.io/sqladmin/"
     login_path = "/admin/login"
+    login_note = "Argon2 checked in a worker thread (login written for the benchmark)"
     _base = "/admin/product"
 
     def login(self, username: str, password: str, token: str) -> Call:  # noqa: ARG002
@@ -249,7 +342,7 @@ class SQLAdmin(Tool):
         }
 
     def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
-        if function in _LIST_FUNCTIONS:
+        if function in LIST_FUNCTIONS:
             return [Call("GET", f"{self._base}/list", params=self._list_params(function, ctx))]
         if function == "detail":
             return [Call("GET", f"{self._base}/details/{ctx.rng.randint(1, ctx.rows)}")]
@@ -303,6 +396,7 @@ class StarletteAdmin(Tool):
     # an unsafe request sends it back in this header (the admin's own JavaScript does too).
     csrf_pattern = r'name="csrftoken" value="([^"]+)"'
     csrf_header = "X-CSRFToken"
+    login_note = SQLAdmin.login_note
     _base = "/admin/product"
 
     def login(self, username: str, password: str, token: str) -> Call:  # noqa: ARG002
@@ -325,7 +419,7 @@ class StarletteAdmin(Tool):
                 "filtering by a supplier needs the supplier_id column shown in the list",
                 "https://jowilf.github.io/starlette-admin/user-guide/filters/",
             )
-        if function in _LIST_FUNCTIONS:
+        if function in LIST_FUNCTIONS:
             return [Call("GET", f"{self._base}/list", params=self._list_params(function, ctx))]
         if function == "detail":
             params = {"pk": str(ctx.rng.randint(1, ctx.rows))}
@@ -378,6 +472,13 @@ class FastAdmin(Tool):
     package = "fastadmin"
     docs = "https://vsdudakov.github.io/fastadmin/"
     login_path = "/admin/"
+    api = "JSON"
+    login_note = SQLAdmin.login_note
+    caveat = (
+        "FastAdmin is measured through the JSON API its React page calls; every other "
+        "contender answers with a rendered HTML page. Its create is one request (the add form "
+        "needs no server round trip), so compare actions/s, not req/s, for create."
+    )
     _api = "/admin/api"
 
     def login(self, username: str, password: str, token: str) -> Call:  # noqa: ARG002
@@ -396,7 +497,7 @@ class FastAdmin(Tool):
         }
 
     def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
-        if function in _LIST_FUNCTIONS:
+        if function in LIST_FUNCTIONS:
             params = {"offset": "0", "limit": str(PAGE_SIZE), **self._list_params(function, ctx)}
             return [Call("GET", f"{self._api}/list/Product", params=params)]
         if function == "detail":
@@ -450,6 +551,12 @@ class FlaskAdmin(Tool):
     login_path = "/admin/login/"
     csrf_pattern = r'name="csrf_token" type="hidden" value="([^"]+)"'
     csrf_field = "csrf_token"
+    wsgi = True
+    login_note = "WSGI: Argon2 checked on 15 threads at once (argon2-cffi releases the GIL)"
+    caveat = (
+        "Flask-Admin runs with `simple_list_pager`, its documented fast option: its lists run "
+        "no `count(*)` and show no total, which no other contender skips."
+    )
     _base = "/admin/product"
     #: Positions in ``column_list`` (id, sku, name, price, created_on, supplier).
     _sku_column, _price_column = 1, 3
@@ -457,6 +564,9 @@ class FlaskAdmin(Tool):
     def login(self, username: str, password: str, token: str) -> Call:
         data = {"username": username, "password": password, "csrf_token": token}
         return Call("POST", self.login_path, data=data, ok=(302,))
+
+    def total(self, function: str, rows: int) -> str | None:
+        return "none" if function in LIST_FUNCTIONS else super().total(function, rows)
 
     def _values(self, ctx: Context, product_id: int | None = None) -> dict[str, str]:
         # The form shows the relationships, posted as the related row's primary key.
@@ -467,7 +577,7 @@ class FlaskAdmin(Tool):
         }
 
     def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
-        if function in _LIST_FUNCTIONS:
+        if function in LIST_FUNCTIONS:
             return [Call("GET", f"{self._base}/", params=self._list_params(function, ctx))]
         if function == "detail":
             params = {"id": str(ctx.rng.randint(1, ctx.rows))}
@@ -522,7 +632,17 @@ class DjangoAdmin(Tool):
     login_path = "/admin/login/"
     csrf_cookie = "csrftoken"
     csrf_header = "X-CSRFToken"
+    wsgi = True
+    login_note = FlaskAdmin.login_note
+    caveat = "Django admin: Detail is the change form, the page a superuser gets for a row."
     _base = "/admin/bench/product"
+
+    def notes(self, function: str, rows: int) -> list[str]:
+        notes = super().notes(function, rows)
+        if function == "detail":
+            notes.append("the change form (no read-only page)")
+        return notes
+
     #: Positions in the changelist columns: the action checkbox, then ``list_display``
     #: (id, sku, name, price, created_on, supplier).
     _sku_column, _price_column = 2, 4
@@ -539,7 +659,7 @@ class DjangoAdmin(Tool):
         }
 
     def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
-        if function in _LIST_FUNCTIONS:
+        if function in LIST_FUNCTIONS:
             return [Call("GET", f"{self._base}/", params=self._list_params(function, ctx))]
         if function == "detail":
             return [Call("GET", f"{self._base}/{ctx.rng.randint(1, ctx.rows)}/change/")]
@@ -603,17 +723,33 @@ def payload(call: Call) -> dict[str, Any]:
     return body
 
 
-_LIST_FUNCTIONS = frozenset(
-    {
-        "list_first",
-        "list_deep",
-        "sort_indexed",
-        "sort_unindexed",
-        "search",
-        "filter_fk",
-        "filter_date",
-    }
-)
+#: List functions without a search or filter, and with one.
+UNFILTERED_FUNCTIONS = frozenset({"list_first", "list_deep", "sort_indexed", "sort_unindexed"})
+FILTERED_FUNCTIONS = frozenset({"search", "filter_fk", "filter_date"})
+LIST_FUNCTIONS = UNFILTERED_FUNCTIONS | FILTERED_FUNCTIONS
+
+
+def count_cache_keys(function: str, rows: int) -> int:
+    """How many different totals the load of a filtered function asks for."""
+    if function == "filter_fk":
+        return SUPPLIERS
+    if function == "filter_date":
+        return DAYS - DATE_WINDOW_DAYS
+    if function == "search":
+        return min(rows, SEARCH_TERMS)
+    msg = f"{function!r} has no filtered total"
+    raise ValueError(msg)
+
+
+def cache_hit_rate(keys: int, rate: float, ttl: float) -> float:
+    """Expected share of requests a total cache answers in a steady state.
+
+    Each of ``keys`` equally likely keys is asked ``rate / keys`` times a second. A miss
+    caches the key for ``ttl`` seconds, during which ``x = rate * ttl / keys`` requests hit
+    on average, so ``x`` of every ``1 + x`` requests come from the cache.
+    """
+    x = rate * ttl / keys
+    return x / (1 + x)
 
 
 def _unknown(function: str) -> NoReturn:
@@ -625,6 +761,7 @@ TOOLS: dict[str, Tool] = {
     tool.key: tool
     for tool in (
         HyperAdmin(),
+        HyperAdminCached(),
         SQLAdmin(),
         StarletteAdmin(),
         FastAdmin(),
