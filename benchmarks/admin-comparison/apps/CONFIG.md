@@ -9,9 +9,10 @@ Shared by every contender (not a tool setting):
 | Setting | Value | Why |
 |---|---|---|
 | Server | `uvicorn` with one worker, `uvloop` + `httptools` (pinned in `envs/<tool>.txt`); the two WSGI tools behind `a2wsgi` with 15 threads | Same server stack, one process to measure (see "Serving the two WSGI baselines") |
-| Database driver | `asyncpg`, SQLAlchemy's default pool (5 + 10 overflow); the WSGI tools `psycopg` 3 with at most 15 connections | Same connection ceiling for every tool |
+| Database driver | `asyncpg`, SQLAlchemy's default pool (5 + 10 overflow); FastAdmin `psycopg` 3 in async mode (see its section); the WSGI tools `psycopg` 3 with at most 15 connections | Same connection ceiling for every tool |
 | Foreign key to `supplier` (600 rows) in the product form | Loaded lazily (autocomplete or AJAX), never a `<select>` of every supplier | Each tool's documented option for a large related table; HyperAdmin does this by default |
 | Schema and indexes | `models.py`, `models.INDEXES` (checked after every seed) | The numbers differ because of the admin, not the data |
+| Template database | `VACUUM (FREEZE, ANALYZE)` after the load, before any copy | Each contender's copy (`CREATE DATABASE ... TEMPLATE`) starts with every page frozen and all-visible and with the same planner statistics, so no tool pays for hint bits or a first vacuum under load |
 | Login | On, one user `bench`, password hashed with Argon2 (`argon2-cffi` defaults) | An admin without login is not a comparable deployment |
 | Argon2 check in the login backends this benchmark wrote (SQLAdmin, Starlette-Admin, FastAdmin) | In a worker thread (`anyio.to_thread.run_sync`) | The check is CPU-bound and blocks an event loop; an async application runs it off the loop. HyperAdmin's built-in `SessionAuthBackend` checks on the event loop, and is measured as it ships (see "Where the password is checked") |
 | Main list columns | id, SKU, name, price, created on, supplier | Same columns, same relation shown |
@@ -61,6 +62,17 @@ hits, for `k` keys at `r` requests a second and a TTL of `t` seconds, are `x / (
 | Filter by date range | 2,183 seven-day windows | about 55 % |
 | Substring search | 100,000 five-digit terms | about 3 % |
 
+Pagination of the deep page: offset. HyperAdmin runs with `pagination_mode="offset"`, the
+default, so "List, deep page" is `?page=20001` (a 1,000,000-row table): an `OFFSET 500000`
+query, the same work every other contender does for that page. The guide's
+`pagination_mode="cursor"` is not used, for two reasons. It cannot open a page by number
+(`?page=N` is ignored; page 20,001 is reached by clicking Next 20,000 times), so it cannot do
+this function as the method defines it. And it needs `SQLModelAdapter`, while this app uses
+`SQLAlchemyAdapter` over the plain SQLAlchemy models every tool shares; with that adapter a
+cursor request falls back to a numbered `OFFSET` page anyway
+([Deep pages](https://yevheniidehtiar.github.io/hyper-admin/guides/performance/#deep-pages)).
+The deep-page row therefore measures `OFFSET`, which no contender avoids.
+
 Where the password is checked. HyperAdmin's built-in `SessionAuthBackend` verifies Argon2
 synchronously on the event loop, so concurrent sign-ins wait for each other on one core. The
 number is shown as it ships, and the summary's sign-in notes say so.
@@ -108,9 +120,22 @@ App: [`starlette_admin_app.py`](starlette_admin_app.py). Pins:
 
 Not supported, recorded rather than hidden:
 
-- **Filter by foreign key**: a relation field (`supplier`) offers only the "is null" and "is not
-  null" filters; filtering by one supplier would need the raw `supplier_id` column shown as a list
-  column, which changes the shared columns. Reported as "not supported"
+- **Filter by foreign key**. Starlette-Admin 1.0.4 has no `where` JSON any more: the list takes
+  one `filter` parameter that its filter builder writes, and the rules it accepts come from the
+  field types. Checked in the 1.0.4 source and on a running app:
+  - A relation field (`supplier`, a `HasOne`) gets only "is null" and "is not null"
+    (`SqlaFilterRegistry.relation_filters` in `contrib/sqla/filters.py`); no built-in filter
+    compares a relation with a key.
+  - A field is filterable only while it is shown in the list (`_parse_filter_param` reads the
+    list's fields), so a hidden `supplier_id` field cannot be filtered. On the running app,
+    `filter=supplier__eq=5` and `filter=supplier_id__eq=5` both answer `400 Invalid 'filter'
+    parameter: unknown filter field`.
+  - The two ways left are not the tool's own: show `supplier_id` as a list column (it changes
+    the shared columns), or write a `BaseFilter` subclass with its own SQL and attach it with
+    the field's `filters=` (the docs show the extension point, not a relation filter; the SQL
+    measured would be the benchmark's, not the tool's).
+
+  Reported as "not supported"
   ([Filters](https://jowilf.github.io/starlette-admin/user-guide/filters/)).
 
 Known differences:
@@ -140,6 +165,7 @@ function is measured as the API call the page makes for it (`/admin/api/list/Pro
 | `ADMIN_SESSION_COOKIE_SECURE` | `false` | `true` | The benchmark speaks plain HTTP on the loopback, where a `Secure` cookie never comes back; behind HTTPS it stays `true`. No effect on the work per request | [Settings](https://vsdudakov.github.io/fastadmin/guides/settings/) |
 | `BenchUserAdmin.authenticate` | one user row in `fastadmin_user`, Argon2 check | none (required) | The documented shape, with the same hash HyperAdmin uses | [Authentication](https://vsdudakov.github.io/fastadmin/guides/authentication/) |
 | `@register(..., sqlalchemy_sessionmaker=...)` | `async_sessionmaker(engine)` | none (required) | How FastAdmin's SQLAlchemy admins reach the database | [Registering models](https://vsdudakov.github.io/fastadmin/guides/registering-models/) |
+| Database driver | `postgresql+psycopg://` (psycopg 3, async) | none (the application's choice) | See below: with `asyncpg` its detail, edit and delete fail | [Registering models](https://vsdudakov.github.io/fastadmin/guides/registering-models/) |
 | `ProductAdmin.list_display` | the shared columns | `__str__` only | Same columns for every tool | [Model admins](https://vsdudakov.github.io/fastadmin/guides/model-admins/) |
 | `ProductAdmin.search_fields` | `("name",)` | none (no search) | Same searchable column | [Model admins](https://vsdudakov.github.io/fastadmin/guides/model-admins/) |
 | `ProductAdmin.list_filter` | supplier, created on | none | The two filters of the method; the page sends `supplier__in` and `created_on__gte` / `__lte` | [Model admins](https://vsdudakov.github.io/fastadmin/guides/model-admins/) |
@@ -147,17 +173,25 @@ function is measured as the API call the page makes for it (`/admin/api/list/Pro
 | `ProductAdmin.list_per_page` | `25` | `10` | Page size of the method | [Model admins](https://vsdudakov.github.io/fastadmin/guides/model-admins/) |
 | `SupplierAdmin`, `WarehouseAdmin`, `MovementAdmin` | registered, their own columns | not registered | The supplier and warehouse pickers of the form list them | [Registering models](https://vsdudakov.github.io/fastadmin/guides/registering-models/) |
 
-Fails on the shared stack (PostgreSQL 17 + `asyncpg`), found by the correctness check of a smoke
-run and reported as "failed", not as "not supported", because the documentation says these work:
+Why psycopg and not `asyncpg`. FastAdmin's routes type the id as `UUID | int | str`, so the id
+of a detail, edit or delete request reaches `session.get()` as the string `"10612"`. SQLAlchemy
+sends `WHERE product.id = $1::INTEGER` and `asyncpg` refuses to encode a Python `str` as an
+integer (`invalid input for query argument $1: '10612' ('str' object cannot be interpreted as
+an integer)`, HTTP 500). psycopg sends the string as text and PostgreSQL casts it, so these
+three work. The driver is the only change: same server, same SQLAlchemy pool (5 + 10).
 
-- **Filter by date range**: the `created_on__gte` / `__lte` values reach the query as strings,
-  and PostgreSQL refuses `date >= character varying` (HTTP 500).
-- **Detail, edit and save, delete**: FastAdmin's routes type the id as `UUID | int | str`, so the
-  id arrives as the string `"10612"` and `asyncpg` refuses it for an integer primary key
-  (HTTP 500).
+Still fails with the released 0.10.0, on either driver, found by the correctness check and
+reported as "failed", not as "not supported", because the documentation lists the filter:
 
-Both come from FastAdmin 0.10.0 passing request strings to the query unconverted. A driver that sends untyped text parameters might let PostgreSQL cast
-them, but the method keeps `asyncpg` for every tool, and that was not tried here.
+- **Filter by date range**. The page sends `created_on__gte` / `created_on__lte` (its range
+  picker formats a date as a string), and FastAdmin passes the string to `created_on >= value`
+  unconverted (`orm_get_list` in `fastadmin/models/orms/sqlalchemy.py` converts only integer
+  columns). SQLAlchemy types a bound Python `str` as `VARCHAR`, and both PostgreSQL drivers
+  render that type as a cast: `WHERE product.created_on >= %(param_1)s::VARCHAR`. PostgreSQL
+  has no `date >= character varying` operator (`UndefinedFunction`, HTTP 500). Checked on a
+  running app with `2023-08-19` and with the page's own format `2023-08-19T00:00:00+00:00`.
+  Making it work needs a change to FastAdmin or an override of its query method in the app,
+  and the method measures the tool as released.
 
 Known differences, recorded rather than hidden:
 

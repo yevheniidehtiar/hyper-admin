@@ -4,7 +4,9 @@ The rows are a function of ``--seed`` (fixed by default) and the table: each tab
 its own ``random.Random``, and every row carries its primary key explicitly, so two runs on
 empty databases hold the same values under the same keys. The rows are streamed into
 PostgreSQL with ``COPY``; the indexes are built after the load (faster than maintaining them
-row by row) and then checked against :data:`models.INDEXES`::
+row by row) and then checked against :data:`models.INDEXES`; finally every table is vacuumed
+with ``FREEZE`` and ``ANALYZE``, so each contender's copy starts from the same pages and
+statistics::
 
     uv run python benchmarks/admin-comparison/seed.py \\
         --url postgresql+psycopg://bench:bench@127.0.0.1:5432/bench --rows 1000000
@@ -46,6 +48,8 @@ _CITIES = ("Utrecht", "Gdansk", "Porto", "Lyon", "Tallinn")
 _COUNTRIES = ("NL", "PL", "PT", "FR", "EE", "DE")
 
 Row = tuple[Any, ...]
+#: Run on the template database after the load (see :func:`seed`).
+VACUUM = "VACUUM (FREEZE, ANALYZE)"
 
 
 def _rng(seed: int, table: str) -> random.Random:
@@ -156,8 +160,12 @@ def seed(url: str, products: int = DEFAULT_PRODUCTS, seed: int = SEED) -> dict[s
             if found != INDEXES:
                 msg = f"index set differs from the method: {sorted(found ^ INDEXES)}"
                 raise RuntimeError(msg)
+        # Every contender gets a copy of this database (CREATE DATABASE ... TEMPLATE), so its
+        # pages and statistics are what each copy starts from: freeze every row (no copy pays
+        # for hint bits or a first vacuum under load) and analyze it. VACUUM cannot run in a
+        # transaction, hence the autocommit connection.
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.execute(text("ANALYZE"))
+            conn.execute(text(VACUUM))
     finally:
         engine.dispose()
     return counts

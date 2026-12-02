@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+
 import database
 import pytest
 import run
@@ -229,3 +231,109 @@ def test_a_page_check_names_what_is_wrong() -> None:
         "SKU-0000002 is on the page but the query excludes it"
     )
     assert verify.page_problem(body, "", None) == "the database has no row for this query"
+
+
+_LOCUST_STDERR = """\
+[2026-12-02 07:25:34,626] host/INFO/locust.main: Starting Locust 2.46.7
+[2026-12-02 07:25:34,630] host/ERROR/locust.user.users:
+Traceback (most recent call last):
+  File "locustfile.py", line 63, in on_start
+    raise StopUser
+locust.exception.StopUser
+
+[2026-12-02 07:25:42,480] host/INFO/locust.main: --run-time limit reached, shutting down
+Type     Name    # reqs      # fails
+GET      _sign in     2   2(100.00%)
+
+Error report
+# occurrences      Error
+------------------|----------------------------------------------------------------
+2                  GET _sign in: ConnectionRefusedError(61, 'Connection refused')
+2                  POST _sign in: POST answered 0
+------------------|----------------------------------------------------------------
+"""
+
+
+@pytest.mark.parametrize(
+    ("output", "reason"),
+    [
+        (_LOCUST_STDERR, "GET _sign in: ConnectionRefusedError(61, 'Connection refused')"),
+        (
+            (
+                'Traceback (most recent call last):\n  File "locustfile.py", line 1\n'
+                "ModuleNotFoundError: No module named 'gevent'\n"
+            ),
+            "ModuleNotFoundError: No module named 'gevent'",
+        ),
+        (
+            "[t] host/INFO/locust.main: Starting\n[t] host/ERROR/locust.main: bad host\n",
+            "bad host",
+        ),
+        (
+            (
+                "[t] host/INFO/locust.main: Starting\n"
+                "[t] host/INFO/locust.main: --run-time limit reached, shutting down\n"
+            ),
+            "--run-time limit reached, shutting down",
+        ),
+        ("INFO:     Started server\nKilled: 9\n", "Killed: 9"),
+        ("\n  \n", None),
+    ],
+)
+def test_the_reason_of_a_failed_run_is_its_first_meaningful_line(
+    output: str, reason: str | None
+) -> None:
+    """
+    Scenario: a run without figures keeps its reason
+      Given what Locust or the app printed before it stopped
+      When  the reason is picked from it
+      Then  it is the request error of Locust's error report, else the exception of a traceback,
+            else the first error log message, else the last log message or line
+    """
+    assert run.failure_reason(output) == reason
+
+
+def test_a_run_without_figures_names_the_app_crash_or_what_locust_printed() -> None:
+    """
+    Scenario: a failed cell says why Locust wrote no figures
+      Given a Locust run that wrote no figures
+      When  the app had exited, or was still running, or Locust printed nothing
+      Then  the reason is the app's exit code and error, or Locust's own reason, or its exit code
+    """
+    locust = subprocess.CompletedProcess(["locust"], 1, "", _LOCUST_STDERR)
+    silent = subprocess.CompletedProcess(["locust"], 2, "", "")
+    app_log = "ERROR:    Exception in ASGI application\nRuntimeError: pool exhausted\n"
+
+    assert run.no_figures_reason(locust, 137, app_log) == (
+        "the app exited with code 137: RuntimeError: pool exhausted"
+    )
+    assert run.no_figures_reason(locust, 1, "") == "the app exited with code 1: no output"
+    assert run.no_figures_reason(locust, -9, "") == "the app was killed by signal 9: no output"
+    assert run.no_figures_reason(locust, None, "") == (
+        "locust wrote no figures: GET _sign in: ConnectionRefusedError(61, 'Connection refused')"
+    )
+    assert run.no_figures_reason(silent, None, "") == (
+        "locust wrote no figures: exit code 2, no output"
+    )
+
+
+def test_a_failed_reason_cannot_split_its_table_row() -> None:
+    """
+    Scenario: a reason quoted from a log keeps the table intact
+      Given a failed cell whose reason holds a "|"
+      When  the summary is rendered
+      Then  the "|" is escaped and the row keeps the columns of the header
+    """
+    results = {
+        "tool": {
+            "title": "Tool",
+            "version": "1.0",
+            "functions": {"search": {"status": "failed", "reason": "Type | Name"}},
+        }
+    }
+
+    summary = run.render_summary(results, _facts(functions=["search"]))
+
+    row = next(line for line in summary.splitlines() if "Substring search" in line)
+    assert "failed: Type \\| Name" in row
+    assert row.count("|") - row.count("\\|") == 11

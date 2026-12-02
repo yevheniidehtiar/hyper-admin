@@ -183,7 +183,9 @@ def _cell_row(label: str, title: str, outcome: dict[str, Any], usual: int | None
     if status == "unsupported":
         return f"| {label} | {title} | not supported ([docs]({outcome['doc']})){blank}|"
     if status == "failed":
-        return f"| {label} | {title} | failed: {outcome['reason']}{blank}|"
+        # A reason quoted from a log may hold a "|", which would split the table row.
+        reason = str(outcome["reason"]).replace("|", "\\|")
+        return f"| {label} | {title} | failed: {reason}{blank}|"
     fig = outcome["figures"]
     aps = f"{fig['aps']:.1f}" if "aps" in fig else "not counted"
     return (
@@ -257,6 +259,52 @@ def render_summary(results: dict[str, dict[str, Any]], facts: dict[str, Any]) ->
         lines += ["", "Read before comparing:", ""]
         lines += [f"- {caveat}" for caveat in caveats]
     return "\n".join(lines) + "\n"
+
+
+#: A Locust log line: ``[time] host/LEVEL/logger: message``.
+_LOG_LINE = re.compile(r"^\[[^\]]+\] [^/]+/(?P<level>[A-Z]+)/[^:]+:\s?(?P<message>.*)$")
+#: The last line of a traceback: ``ValueError: ...``, ``sqlalchemy.exc.ProgrammingError: ...``.
+_EXCEPTION_LINE = re.compile(r"^(?:\w+\.)*\w*(?:Error|Exception|Exit)(?::.*)?$")
+_ERROR_ROW = re.compile(r"^\d+\s{2,}(?P<error>\S.*)$")
+
+
+def failure_reason(output: str) -> str | None:
+    """The first line of ``output`` (a process's stderr and stdout) that says what went wrong.
+
+    In this order: the first entry of Locust's "Error report" (the request that failed and
+    why), the first exception line of a traceback, the first ``ERROR`` or ``CRITICAL`` log
+    message, the last log message, the last non-empty line. ``None`` for empty output.
+    """
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if "Error report" in lines:
+        for line in lines[lines.index("Error report") + 1 :]:
+            if row := _ERROR_ROW.match(line):
+                return row["error"].strip()
+    for line in lines:
+        if _EXCEPTION_LINE.match(line):
+            return line
+    logs = [found for line in lines if (found := _LOG_LINE.match(line))]
+    for log in logs:
+        if log["level"] in {"ERROR", "CRITICAL"} and log["message"].strip():
+            return log["message"].strip()
+    if logs and logs[-1]["message"].strip():
+        return logs[-1]["message"].strip()
+    return lines[-1] if lines else None
+
+
+def no_figures_reason(
+    locust: subprocess.CompletedProcess[str], app_exit: int | None, app_log: str
+) -> str:
+    """Why a Locust run wrote no figures, for the failed cell: the app's crash if it exited,
+    else what Locust printed."""
+    if app_exit is not None:
+        detail = failure_reason(app_log) or "no output"
+        how = (
+            f"was killed by signal {-app_exit}" if app_exit < 0 else f"exited with code {app_exit}"
+        )
+        return f"the app {how}: {detail}"
+    detail = failure_reason(f"{locust.stderr}\n{locust.stdout}")
+    return f"locust wrote no figures: {detail or f'exit code {locust.returncode}, no output'}"
 
 
 def merge_peaks(peaks: list[dict[str, float | None]]) -> dict[str, float | None]:
@@ -404,8 +452,8 @@ def ensure_venv(name: str, python: str, venvs: Path) -> Path:
 @contextlib.contextmanager
 def app_process(
     interpreter: Path, tool: Tool, database_url: str, log: Path
-) -> Iterator[tuple[str, int]]:
-    """Start ``apps/<app>_app.py`` with one uvicorn worker; yield its URL and process id."""
+) -> Iterator[tuple[str, subprocess.Popen[bytes]]]:
+    """Start ``apps/<app>_app.py`` with one uvicorn worker; yield its URL and process."""
     port = free_port()
     with log.open("w") as out:
         proc = subprocess.Popen(  # noqa: S603 - fixed argv
@@ -442,7 +490,7 @@ def app_process(
         else:
             msg = f"the app did not answer its login page in 120 s, see {log}"
             raise ContenderError(msg)
-        yield base, proc.pid
+        yield base, proc
     finally:
         proc.terminate()
         with contextlib.suppress(subprocess.TimeoutExpired):
@@ -499,8 +547,19 @@ class Sampler(threading.Thread):
 
 
 def run_locust(
-    key: str, function: str, base: str, out: Path, args: argparse.Namespace, extra: dict[str, str]
+    key: str,
+    function: str,
+    base: str,
+    out: Path,
+    args: argparse.Namespace,
+    extra: dict[str, str],
+    app: subprocess.Popen[bytes] | None = None,
 ) -> dict[str, Any]:
+    """Run Locust for one function and return its figures.
+
+    Raises :class:`RuntimeError` with the reason (:func:`no_figures_reason`) when it wrote
+    none; ``app`` is the app process, whose crash is then the reason.
+    """
     out.unlink(missing_ok=True)
     spawn_rate = max(args.users / max(args.ramp, 0.1), 0.1)
     run = run_group(
@@ -528,8 +587,10 @@ def run_locust(
         },
     )
     if not out.exists():
-        msg = f"locust {key} {function} wrote no figures:\n{run.stderr[-2000:]}"
-        raise RuntimeError(msg)
+        app_exit = app.poll() if app is not None else None
+        log = args.out / key / "app.log"
+        app_log = log.read_text(errors="replace") if app_exit is not None and log.exists() else ""
+        raise RuntimeError(no_figures_reason(run, app_exit, app_log))
     figures: dict[str, Any] = json.loads(out.read_text())
     return figures
 
@@ -552,7 +613,7 @@ def measure_tool(
     run_dir.mkdir(parents=True, exist_ok=True)
     with app_process(interpreter, tool, server.url(database, "asyncpg"), run_dir / "app.log") as (
         base,
-        pid,
+        app,
     ):
         problems = Checker(tool, base, server.url(database), args.rows, USERNAME, PASSWORD)
         checks = problems.check_all(functions)
@@ -581,15 +642,16 @@ def measure_tool(
                     extra = {"BENCH_DELETE_FIRST": str(first), "BENCH_DELETE_LAST": str(last)}
                 if gate is not None:
                     wait_for_quiet(gate)
-                sampler = Sampler(pid, server)
+                sampler = Sampler(app.pid, server)
                 sampler.start()
                 try:
                     figures = run_locust(
-                        key, function, base, run_dir / f"{function}-{i + 1}.json", args, extra
+                        key, function, base, run_dir / f"{function}-{i + 1}.json", args, extra, app
                     )
                 except RuntimeError as exc:
                     sampler.stop()
-                    outcomes[function] = {"status": "failed", "reason": str(exc).splitlines()[0]}
+                    outcomes[function] = {"status": "failed", "reason": str(exc)}
+                    _log(f"   {key} {function} failed: {exc}")
                     break
                 figures["resources"] = sampler.stop()
                 (run_dir / f"{function}-{i + 1}.json").write_text(json.dumps(figures, indent=2))

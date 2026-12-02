@@ -5,6 +5,8 @@ Started by ``run.py`` from the benchmark directory in its own virtualenv
 
     BENCH_DATABASE_URL=postgresql+asyncpg://... python -m uvicorn apps.fastadmin_app:app
 
+(the app swaps the driver for ``psycopg``; see ``apps/CONFIG.md``)
+
 FastAdmin is a React page over a JSON API mounted at ``/admin``. It reads its settings from
 environment variables when it is imported, so they are set first. Sign-in calls the
 ``authenticate`` method of the admin registered for ``ADMIN_USER_MODEL``: this app keeps one
@@ -50,8 +52,10 @@ if TYPE_CHECKING:
 USERNAME = os.environ.get("BENCH_USERNAME", "bench")
 PASSWORD = os.environ.get("BENCH_PASSWORD", "bench-password")
 
-# SQLAlchemy's default pool (5 + 10 overflow), the same for every contender.
-engine = create_async_engine(os.environ["BENCH_DATABASE_URL"])
+# SQLAlchemy's default pool (5 + 10 overflow), the same for every contender. The driver is
+# psycopg 3 in async mode, not asyncpg: FastAdmin passes the id of a detail, edit or delete
+# request to the query as a string, which asyncpg refuses for an integer key (apps/CONFIG.md).
+engine = create_async_engine(os.environ["BENCH_DATABASE_URL"].replace("+asyncpg", "+psycopg"))
 sessionmaker = async_sessionmaker(engine)
 hasher = PasswordHasher()
 

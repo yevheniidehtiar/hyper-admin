@@ -415,8 +415,9 @@ class StarletteAdmin(Tool):
     def plan(self, function: str, ctx: Context) -> list[Call] | Unsupported:
         if function == "filter_fk":
             return Unsupported(
-                "a relation field offers only the 'is null' and 'is not null' filters; "
-                "filtering by a supplier needs the supplier_id column shown in the list",
+                "a relation field offers only the 'is null' and 'is not null' filters, and a "
+                "column is filterable only while it is a list column; filtering by a supplier "
+                "needs supplier_id shown in the list or a filter class written for the app",
                 "https://jowilf.github.io/starlette-admin/user-guide/filters/",
             )
         if function in LIST_FUNCTIONS:
@@ -462,9 +463,10 @@ class FastAdmin(Tool):
     The page itself (``/admin/``) is a static file the browser caches, so the measured requests
     are the ones that carry data, the same as the HTML responses of the other tools.
 
-    The date filter, detail, edit and delete are mapped as documented but fail on PostgreSQL +
-    asyncpg (string values reach the query unconverted); the check reports them as failed.
-    See ``apps/CONFIG.md``.
+    The date filter is mapped as the page sends it but fails on PostgreSQL with any driver:
+    FastAdmin 0.10.0 compares the date column with the request's string, so SQLAlchemy binds a
+    ``VARCHAR`` and PostgreSQL has no ``date >= varchar`` operator. The check reports it as
+    failed. See ``apps/CONFIG.md``.
     """
 
     key = "fastadmin"

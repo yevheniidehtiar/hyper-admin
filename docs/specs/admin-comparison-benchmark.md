@@ -86,7 +86,7 @@ Scenario: a busy machine refuses to measure
 | SQLAlchemy | HyperAdmin | Built (`apps/hyperadmin_app.py`) |
 | SQLAlchemy | SQLAdmin | Built (`apps/sqladmin_app.py`), pinned at 0.32.0 |
 | SQLAlchemy | Starlette-Admin | Built (`apps/starlette_admin_app.py`), pinned at 1.0.4; no foreign-key filter |
-| SQLAlchemy | FastAdmin | Built (`apps/fastadmin_app.py`), pinned at 0.10.0; measured through its JSON API; date filter, detail, edit and delete fail on PostgreSQL + `asyncpg` (`apps/CONFIG.md`) |
+| SQLAlchemy | FastAdmin | Built (`apps/fastadmin_app.py`), pinned at 0.10.0; measured through its JSON API; driver `psycopg` 3 (async), since `asyncpg` refuses the string ids of its detail, edit and delete; the date filter fails on PostgreSQL with either driver (`apps/CONFIG.md`) |
 | Baseline | Flask-Admin | Built (`apps/flask_admin_app.py`), pinned at 2.2.1: the tool many users migrate from; WSGI |
 | Baseline | Django admin | Built (`apps/django_admin_app.py`, `apps/django_bench/`), pinned at 6.1.3: the reference most users know; unmanaged Django models of the same tables; WSGI |
 | Second lane | FastAPI Admin (Tortoise ORM) | Documented, not built now: own ORM, same table definitions |
@@ -117,8 +117,10 @@ writes each row's primary key explicitly, so two runs hold the same values under
 SKU and name are functions of the primary key (`SKU-0001233`, `Oak Hinge 0001233`), so the load
 script can find and re-save a seeded row without reading the database. Rows are streamed with
 `COPY`; indexes are built after the load; the sequences are moved past the seeded keys and the
-database is `ANALYZE`d. The seed goes into one template database and each tool gets a fresh copy
-(`CREATE DATABASE ... TEMPLATE`), so one tool's writes never reach the next.
+database gets `VACUUM (FREEZE, ANALYZE)` on an autocommit connection. The seed goes into one
+template database and each tool gets a fresh copy (`CREATE DATABASE ... TEMPLATE`), so one
+tool's writes never reach the next, and every copy starts with the same frozen, all-visible
+pages and the same planner statistics.
 
 Indexes (the full list, checked after every seed; the seed fails if the set differs):
 
@@ -150,7 +152,7 @@ write includes opening its form.
 |---|---|
 | Sign in | GET the login page (CSRF token if the tool has one), POST the credentials |
 | List, first page | GET the product list, default order |
-| List, deep page | GET the page at offset 500,000 (half the table when smaller), or the tool's equivalent |
+| List, deep page | GET the page at offset 500,000 (half the table when smaller), or the tool's equivalent (HyperAdmin: offset pagination, its default; `apps/CONFIG.md` says why not cursor) |
 | Sort, indexed column | GET the list sorted by SKU, descending |
 | Sort, unindexed column | GET the list sorted by price, descending |
 | Substring search | GET the list searching five digits of a random product number in `name` |
@@ -199,8 +201,8 @@ same machine.
   measured action.
 - Each function runs twice and the second run counts (the first warms the caches), the
   convention of `scripts/loadtest_scale.py`.
-- One uvicorn worker per app, SQLAlchemy's default pool, `asyncpg` (the WSGI baselines: see the
-  note below).
+- One uvicorn worker per app, SQLAlchemy's default pool, `asyncpg` (FastAdmin: async `psycopg`,
+  see `apps/CONFIG.md`; the WSGI baselines: see the note below).
 - Methodology note, the WSGI baselines: Flask-Admin and Django admin are synchronous WSGI apps.
   They run in the same single uvicorn worker behind `a2wsgi`'s `WSGIMiddleware`, each request on
   a thread of a pool of 15: the connection ceiling of SQLAlchemy's default pool (5 + 10) that
