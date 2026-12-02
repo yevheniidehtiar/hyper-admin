@@ -753,6 +753,7 @@ def main(argv: list[str] | None = None) -> None:
     gate = (
         Gate(args.max_load, args.min_idle, args.hold, args.quiet_wait) if args.idle_gate else None
     )
+    args.out = args.out.resolve()  # the apps start in another directory
     args.out.mkdir(parents=True, exist_ok=True)
     facts: dict[str, Any] = {
         "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
