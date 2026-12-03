@@ -205,7 +205,10 @@ class DockerPostgres(Server):
 
     def stop(self) -> None:
         subprocess.run(  # noqa: S603 - fixed argv
-            [self.docker, "rm", "-f", self.name], capture_output=True, check=False
+            # -v: the image keeps its data in an anonymous volume, which would stay behind.
+            [self.docker, "rm", "-f", "-v", self.name],
+            capture_output=True,
+            check=False,
         )
 
 

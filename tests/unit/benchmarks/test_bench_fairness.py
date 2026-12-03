@@ -428,7 +428,7 @@ def test_an_interrupted_database_start_removes_the_container(
     with pytest.raises(KeyboardInterrupt):
         database.DockerPostgres()
 
-    assert commands[-1][:3] == ["/bin/docker", "rm", "-f"]
+    assert commands[-1][:4] == ["/bin/docker", "rm", "-f", "-v"]
 
 
 def test_a_server_that_never_gets_ready_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -451,7 +451,7 @@ def test_a_server_that_never_gets_ready_is_removed(monkeypatch: pytest.MonkeyPat
     with pytest.raises(SystemExit, match="did not become ready"):
         database.DockerPostgres()
 
-    assert commands[-1][:3] == ["/bin/docker", "rm", "-f"]
+    assert commands[-1][:4] == ["/bin/docker", "rm", "-f", "-v"]
 
 
 def test_a_broken_contender_fails_its_cells_and_the_run_goes_on(
