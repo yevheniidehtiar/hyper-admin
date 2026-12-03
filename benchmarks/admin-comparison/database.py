@@ -104,6 +104,10 @@ class Server:
         )
         return self.url(database)
 
+    def drop(self, database: str) -> None:
+        """Drop ``database`` if present (a contender's copy, once it is measured)."""
+        self.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
+
     def version(self) -> str:
         return "PostgreSQL (external server)"
 
@@ -152,6 +156,9 @@ class DockerPostgres(Server):
                 *(docker, "run", "-d", "--rm", "--name", self.name),
                 *("-e", f"POSTGRES_USER={PG_USER}", "-e", f"POSTGRES_PASSWORD={PG_PASSWORD}"),
                 *("-e", "POSTGRES_DB=postgres", "-p", f"127.0.0.1:{self.port}:5432"),
+                # Parallel queries share memory in /dev/shm; Docker's 64 MB is too small for
+                # the larger tables ("could not resize shared memory segment").
+                "--shm-size=1g",
                 PG_IMAGE,
                 *("-c", "shared_buffers=256MB", "-c", "work_mem=16MB"),
                 *("-c", "effective_cache_size=1GB", "-c", "max_connections=200"),

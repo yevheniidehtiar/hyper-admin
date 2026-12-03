@@ -595,6 +595,14 @@ def run_locust(
     return figures
 
 
+def _drop_copy(server: Server, database: str) -> None:
+    """Drop a measured contender's database; a failure is logged, not raised."""
+    try:
+        server.drop(database)
+    except Exception as exc:
+        _log(f"   could not drop {database}: {_reason(exc)}")
+
+
 def measure_tool(
     tool: Tool,
     functions: list[str],
@@ -794,6 +802,9 @@ def main(argv: list[str] | None = None) -> None:
             except Exception as exc:
                 _log(f"   {key} stopped: {_reason(exc)}")
                 fail_remaining(tool, own, result, _reason(exc), args.rows)
+            finally:
+                # One copy at a time: with a large table every kept copy fills the disk.
+                _drop_copy(server, f"bench_{key}")
     finally:
         if server is not None:
             server.stop()
