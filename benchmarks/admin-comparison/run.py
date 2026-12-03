@@ -56,7 +56,7 @@ from database import (
     wait_for_quiet,
 )
 from models import DEFAULT_PRODUCTS
-from seed import add_delete_pool, seed
+from seed import SEED, add_delete_pool, seed
 from tools import (
     FILTERED_FUNCTIONS,
     FUNCTIONS,
@@ -595,6 +595,36 @@ def run_locust(
     return figures
 
 
+def seed_stamp(rows: int) -> dict[str, Any]:
+    """What identifies a seed: the row count, the seed number and the code that writes it."""
+    code = hashlib.sha256()
+    for name in ("models.py", "seed.py"):
+        code.update((BENCH_DIR / name).read_bytes())
+    return {"rows": rows, "seed": SEED, "code": code.hexdigest()[:16]}
+
+
+def seed_template(server: Server, rows: int, *, reuse: bool) -> dict[str, Any]:
+    """Seed the template database, or with ``reuse`` keep one a former run seeded the same
+    way. Returns the ``seed`` facts of the report."""
+    wanted = seed_stamp(rows)
+    if reuse:
+        try:
+            found = json.loads(server.stamp(TEMPLATE_DB) or "{}")
+        except ValueError:
+            found = {}
+        if {key: found.get(key) for key in wanted} == wanted:
+            counts = found["counts"]
+            _log(f"== reusing the seed of {sum(counts.values()):,} rows")
+            return {"rows": counts, "seconds": 0.0, "reused": True}
+    started = time.perf_counter()
+    counts = seed(server.recreate(TEMPLATE_DB), rows)
+    seconds = round(time.perf_counter() - started, 1)
+    # Written last: a seed that was interrupted has no stamp and is never reused.
+    server.set_stamp(TEMPLATE_DB, json.dumps({**wanted, "counts": counts}))
+    _log(f"== seeded {sum(counts.values()):,} rows in {seconds} s")
+    return {"rows": counts, "seconds": seconds, "reused": False}
+
+
 def _drop_copy(server: Server, database: str) -> None:
     """Drop a measured contender's database; a failure is logged, not raised."""
     try:
@@ -736,6 +766,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--python", default="3.12", help="Python of the contender venvs")
     parser.add_argument("--database-url", help="a PostgreSQL server to use instead of Docker")
     parser.add_argument("--out", type=Path, default=ROOT / "reports" / "admin-comparison")
+    parser.add_argument(
+        "--keep-seed",
+        action="store_true",
+        help="keep the seeded template for later runs with the same --rows (Docker: in the "
+        "volume hyperadmin-bench-seed-<rows>) and reuse one that is there",
+    )
     parser.add_argument("--max-load", type=float, default=2.0)
     parser.add_argument("--min-idle", type=float, default=85.0)
     parser.add_argument("--hold", type=float, default=60.0)
@@ -782,12 +818,12 @@ def main(argv: list[str] | None = None) -> None:
     awake = keep_awake()
     server: Server | None = None
     try:
-        server = ExternalPostgres(args.database_url) if args.database_url else DockerPostgres()
+        volume = f"hyperadmin-bench-seed-{args.rows}" if args.keep_seed else None
+        server = (
+            ExternalPostgres(args.database_url) if args.database_url else DockerPostgres(volume)
+        )
         facts["database"] = server.version()
-        started = time.perf_counter()
-        counts = seed(server.recreate(TEMPLATE_DB), args.rows)
-        facts["seed"] = {"rows": counts, "seconds": round(time.perf_counter() - started, 1)}
-        _log(f"== seeded {sum(counts.values()):,} rows in {facts['seed']['seconds']} s")
+        facts["seed"] = seed_template(server, args.rows, reuse=args.keep_seed)
         for key in tools:
             tool = TOOLS[key]
             own = [f for f in functions if tool.measures(f)]
