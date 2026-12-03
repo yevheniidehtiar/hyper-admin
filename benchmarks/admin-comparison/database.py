@@ -104,6 +104,29 @@ class Server:
         )
         return self.url(database)
 
+    def stamp(self, database: str) -> str | None:
+        """The comment on ``database`` (what it was seeded with), or ``None`` without one."""
+        from sqlalchemy import create_engine, text  # noqa: PLC0415 - runner-only dependency
+
+        engine = create_engine(self.admin_url, isolation_level="AUTOCOMMIT")
+        try:
+            with engine.connect() as conn:
+                found: str | None = conn.execute(
+                    text(
+                        "SELECT shobj_description(oid, 'pg_database') FROM pg_database "
+                        "WHERE datname = :name"
+                    ),
+                    {"name": database},
+                ).scalar()
+                return found
+        finally:
+            engine.dispose()
+
+    def set_stamp(self, database: str, stamp: str) -> None:
+        """Write ``stamp`` as the comment on ``database``."""
+        quoted = stamp.replace("'", "''")
+        self.execute(f"COMMENT ON DATABASE \"{database}\" IS '{quoted}'")
+
     def drop(self, database: str) -> None:
         """Drop ``database`` if present (a contender's copy, once it is measured)."""
         self.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
@@ -127,9 +150,14 @@ class ExternalPostgres(Server):
 
 
 class DockerPostgres(Server):
-    """A throwaway ``postgres:17`` container on a free local port."""
+    """A throwaway ``postgres:17`` container on a free local port.
 
-    def __init__(self) -> None:
+    With ``volume`` the data lives in that named Docker volume, which stays when the container
+    is removed, so a later run finds the seeded template again.
+    """
+
+    def __init__(self, volume: str | None = None) -> None:
+        self.volume = volume
         docker = shutil.which("docker")
         if docker is None:
             msg = "docker is not on PATH: pass --database-url to use a server you run"
@@ -159,6 +187,7 @@ class DockerPostgres(Server):
                 # Parallel queries share memory in /dev/shm; Docker's 64 MB is too small for
                 # the larger tables ("could not resize shared memory segment").
                 "--shm-size=1g",
+                *(("-v", f"{self.volume}:/var/lib/postgresql/data") if self.volume else ()),
                 PG_IMAGE,
                 *("-c", "shared_buffers=256MB", "-c", "work_mem=16MB"),
                 *("-c", "effective_cache_size=1GB", "-c", "max_connections=200"),

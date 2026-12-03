@@ -475,6 +475,9 @@ def test_a_broken_contender_fails_its_cells_and_the_run_goes_on(
         def recreate(self, database: str, template: str | None = None) -> str:
             return self.url(database)
 
+        def set_stamp(self, database: str, stamp: str) -> None:
+            pass
+
         def drop(self, database: str) -> None:
             pass
 
@@ -640,3 +643,105 @@ def test_a_copy_that_cannot_be_dropped_does_not_stop_the_run(
 
     out = capsys.readouterr()
     assert "could not drop bench_sqladmin" in out.out + out.err
+
+
+class _SeedServer(database.Server):
+    """A server that remembers the template's stamp and counts how often it is recreated."""
+
+    admin_url = "postgresql+psycopg://h/postgres"
+
+    def __init__(self, stamp: str | None = None) -> None:
+        self.kept = stamp
+        self.recreated = 0
+
+    def recreate(self, database: str, template: str | None = None) -> str:
+        self.recreated += 1
+        return self.url(database)
+
+    def stamp(self, database: str) -> str | None:
+        return self.kept
+
+    def set_stamp(self, database: str, stamp: str) -> None:
+        self.kept = stamp
+
+
+_COUNTS = {"warehouse": 5, "supplier": 600, "product": 1000, "movement": 250}
+
+
+def test_a_seed_made_the_same_way_is_reused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Scenario: a kept seed with the same rows, seed number and code is reused
+      Given a first run that seeded 1,000 products and kept the template
+      When  a second run with the same rows asks to reuse the seed
+      Then  nothing is seeded again
+      And   the report says the seed was reused, with the same row counts
+    """
+    seeded: list[int] = []
+    monkeypatch.setattr(run, "seed", lambda _url, rows: seeded.append(rows) or dict(_COUNTS))
+    server = _SeedServer()
+    first = run.seed_template(server, 1000, reuse=True)
+
+    second = run.seed_template(server, 1000, reuse=True)
+
+    assert first["reused"] is False
+    assert second == {"rows": _COUNTS, "seconds": 0.0, "reused": True}
+    assert seeded == [1000]
+    assert server.recreated == 1
+
+
+@pytest.mark.parametrize("stamp", [None, "not json", '{"rows": 2000, "seed": 1, "code": "x"}'])
+def test_a_seed_made_another_way_is_replaced(
+    monkeypatch: pytest.MonkeyPatch, stamp: str | None
+) -> None:
+    """
+    Scenario: a template without a matching stamp is seeded again
+      Given a template with no stamp, a broken stamp or the stamp of another row count
+      When  a run asks to reuse the seed
+      Then  the template is dropped and seeded again
+    """
+    monkeypatch.setattr(run, "seed", lambda _url, _rows: dict(_COUNTS))
+    server = _SeedServer(stamp)
+
+    facts = run.seed_template(server, 1000, reuse=True)
+
+    assert facts["reused"] is False
+    assert server.recreated == 1
+
+
+def test_a_kept_seed_is_not_reused_unless_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Scenario: without the option every run seeds
+      Given a template seeded the same way by a former run
+      When  a run does not ask to reuse the seed
+      Then  the template is seeded again
+    """
+    monkeypatch.setattr(run, "seed", lambda _url, _rows: dict(_COUNTS))
+    server = _SeedServer()
+    run.seed_template(server, 1000, reuse=False)
+
+    facts = run.seed_template(server, 1000, reuse=False)
+
+    assert facts["reused"] is False
+    assert server.recreated == 2
+
+
+def test_a_kept_seed_lives_in_a_named_volume(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Scenario: the Docker server mounts the volume it is given
+      Given Docker is installed
+      When  the server starts with the volume "bench-seed"
+      Then  docker run mounts it at PostgreSQL's data directory
+    """
+    commands: list[list[str]] = []
+
+    def fake_run(argv: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        commands.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(database.shutil, "which", lambda _name: "/bin/docker")
+    monkeypatch.setattr(database.subprocess, "run", fake_run)
+
+    database.DockerPostgres("bench-seed")
+
+    start = commands[0]
+    assert start[start.index("-v") + 1] == "bench-seed:/var/lib/postgresql/data"

@@ -62,6 +62,7 @@ Main options (`run.py --help` lists them all):
 | `--wait` | 0.2,0.6 | Think time between a user's actions, min and max seconds; `0,0` for throughput |
 | `--database-url` | none | A PostgreSQL server to use instead of Docker (needs `CREATE DATABASE`) |
 | `--python` | 3.12 | Python of the contender virtualenvs |
+| `--keep-seed` | off | Keep the seeded template for later runs with the same `--rows` (Docker: in the volume `hyperadmin-bench-seed-<rows>`) and reuse one that is there. A seed is reused only when the rows, the seed number, `models.py` and `seed.py` are the same |
 | `--no-idle-gate` | gate on | Skip the quiet-host wait (smoke runs only) |
 
 ## Files
