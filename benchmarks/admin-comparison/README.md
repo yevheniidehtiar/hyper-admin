@@ -34,7 +34,8 @@ What `run.py` does:
 2. Seeds `--rows` products into a template database with `seed.py` and checks the index set.
 3. Per contender: builds `reports/admin-comparison/venvs/<tool>` from `envs/<tool>.txt` with
    `uv` (rebuilt only when the file changes), copies the template into a fresh database, and
-   starts `apps/<tool>_app.py` with one uvicorn worker.
+   starts `apps/<tool>_app.py` with one uvicorn worker. The copy is dropped once the
+   contender is measured, so only one copy is on disk at a time.
 4. Sends every function once and checks the answer against the database (`verify.py`): rows,
    total, saved values. A function that shows the wrong rows is reported as failed and not
    measured. One more search, sent alone, records whether the trigram index served it.

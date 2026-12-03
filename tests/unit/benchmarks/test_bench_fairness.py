@@ -475,6 +475,9 @@ def test_a_broken_contender_fails_its_cells_and_the_run_goes_on(
         def recreate(self, database: str, template: str | None = None) -> str:
             return self.url(database)
 
+        def drop(self, database: str) -> None:
+            pass
+
         def stop(self) -> None:
             Server.stopped = True
 
@@ -594,3 +597,46 @@ def test_remaining_functions_fail_only_once() -> None:
     assert result["functions"]["search"] == {"status": "failed", "reason": "boom"}
     assert run._reason(RuntimeError("")) == "RuntimeError: no message"
     assert signal.SIGTERM  # the runner's stop signal exists on this platform
+
+
+def test_a_measured_copy_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Scenario: a contender's database is dropped once it is measured
+      Given a server holding the copy "bench_sqladmin"
+      When  the runner drops the copy
+      Then  the server runs DROP DATABASE for that copy only
+    """
+    ran: list[str] = []
+
+    class Server(database.Server):
+        admin_url = "postgresql+psycopg://h/postgres"
+
+        def execute(self, *statements: str) -> None:
+            ran.extend(statements)
+
+    run._drop_copy(Server(), "bench_sqladmin")
+
+    assert ran == ['DROP DATABASE IF EXISTS "bench_sqladmin" WITH (FORCE)']
+
+
+def test_a_copy_that_cannot_be_dropped_does_not_stop_the_run(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """
+    Scenario: a failed drop is logged and the run goes on
+      Given a server that refuses to drop a database
+      When  the runner drops a contender's copy
+      Then  no error is raised
+      And   the log says which copy stayed
+    """
+
+    class Server(database.Server):
+        admin_url = "postgresql+psycopg://h/postgres"
+
+        def execute(self, *statements: str) -> None:
+            raise RuntimeError("the server is gone")
+
+    run._drop_copy(Server(), "bench_sqladmin")
+
+    out = capsys.readouterr()
+    assert "could not drop bench_sqladmin" in out.out + out.err
