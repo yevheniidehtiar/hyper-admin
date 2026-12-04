@@ -27,6 +27,11 @@ they bumped the minor version.
   email OTP service hashes and checks its codes the same way. At most 4 hashes run at once per
   worker. A sign-in for an unknown, inactive or password-less user now costs one hash check
   too, so the response time does not show whether the username exists.
+- Saving a create or edit form (and the "+" create popup) no longer loads the options of its
+  relation fields. Those options are only needed to show a form, and a save that fails shows a
+  fresh form that still loads them. A save now skips the row estimate of each related table and
+  the options query of each preloaded relation field (three queries for a form with two foreign
+  keys), and in our tests create and edit-and-save handle about 20 % more requests per second.
 
 ### Documentation
 
