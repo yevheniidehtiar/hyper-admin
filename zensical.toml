@@ -28,6 +28,7 @@ nav = [
     { "Background Tasks" = "plugins/tasks.md" },
     { "Large Tables & Performance" = "guides/performance.md" },
     { "Compatibility & Performance" = "compatibility.md" },
+    { "Comparison with Other Admins" = "comparison.md" },
     { "Claude Code Skills" = "guides/ai-skills.md" },
     { "Migrating" = [
       { "Overview" = "migration/index.md" },
