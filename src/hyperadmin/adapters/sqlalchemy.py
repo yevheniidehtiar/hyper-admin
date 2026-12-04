@@ -12,6 +12,7 @@ from hyperadmin.adapters._estimate import estimate_table_rows
 from hyperadmin.adapters._occ import claim_version
 from hyperadmin.adapters._relation_loading import relation_load_options
 from hyperadmin.adapters._search import contains_clause, detect_search_columns
+from hyperadmin.adapters._search_page import matches_first_applies, matches_first_page
 from hyperadmin.adapters.filtering import build_clauses
 from hyperadmin.adapters.introspection import coerce_column_value, introspect_primary_key
 from hyperadmin.adapters.introspection import datetime_kind as _introspect_datetime_kind
@@ -141,11 +142,11 @@ class SQLAlchemyAdapter(BaseAdapter):
             if search_clauses:
                 where_conditions.append(or_(*search_clauses))
 
-        items_query = select(self.model)
-        if load_relations:
-            items_query = items_query.options(*relation_load_options(self.model, load_relations))
+        scoped = select(self.model)
         if where_conditions:
-            items_query = items_query.where(and_(*where_conditions))
+            scoped = scoped.where(and_(*where_conditions))
+        options = relation_load_options(self.model, load_relations) if load_relations else []
+        items_query = scoped.options(*options)
 
         count_query = select(func.count()).select_from(self.model)
         if where_conditions:
@@ -157,7 +158,7 @@ class SQLAlchemyAdapter(BaseAdapter):
             else:
                 items_query = items_query.order_by(getattr(self.model, order_by).asc())
 
-        paginated_items_query = items_query.offset((page - 1) * page_size).limit(page_size)
+        offset = (page - 1) * page_size
 
         async with self._session() as session:
 
@@ -171,6 +172,20 @@ class SQLAlchemyAdapter(BaseAdapter):
                 search_fields=search_fields,
                 queryset_filters=queryset_filters,
             )
+
+            if order_by and await matches_first_applies(
+                session, search=search, total=total_count, composite=self.pk.composite
+            ):
+                paginated_items_query = matches_first_page(
+                    scoped,
+                    self.model,
+                    pk_attr=self.pk.attr,
+                    order_by=order_by,
+                    offset=offset,
+                    limit=page_size,
+                ).options(*options)
+            else:
+                paginated_items_query = items_query.offset(offset).limit(page_size)
 
             items_result = await session.execute(paginated_items_query)
             items = items_result.unique().scalars().all()
