@@ -20,7 +20,10 @@ they bumped the minor version.
   FastAdmin, with Flask-Admin and Django admin as baselines), and its method in
   `docs/specs/admin-comparison-benchmark.md`. Every cell says what it is not comparable on
   (JSON API, requests per action, estimated, cached or missing total, the search plan), and
-  HyperAdmin's count cache is published as a row of its own. No results are published yet.
+  HyperAdmin's count cache is published as a row of its own.
+- Added [Comparison with other admins](docs/comparison.md): the results of that benchmark at 1,
+  10 and 50 million rows and at full load, with the places where HyperAdmin is slower (sign in,
+  forms at full load, substring search at 50 million rows).
 
 ## [1.0.0] - 2026-11-28
 
