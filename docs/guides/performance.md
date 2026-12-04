@@ -201,6 +201,15 @@ Behind a reverse proxy the client address is the proxy's unless the server rewri
 uvicorn with `--proxy-headers` and `--forwarded-allow-ips` set to your proxy. More detail is in
 [Compatibility & Performance](../compatibility.md#rate-limiting).
 
+## Sign-in
+
+Checking an Argon2 password hash takes tens of milliseconds of CPU and 64 MiB of memory. The
+built-in `SessionAuthBackend` and the email OTP service do it in a worker thread, so other
+requests to the same worker are answered while a password is checked. At most 4 hashes run at
+once per worker; more sign-ins wait their turn without blocking the event loop, and the default
+thread pool stays free for other work. A failed sign-in for an unknown, inactive or
+password-less user costs the same hash check as a wrong password.
+
 ## Measure your own data
 
 `hyperadmin seed` fills a database with synthetic rows, including foreign keys with a realistic

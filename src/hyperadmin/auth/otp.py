@@ -34,7 +34,7 @@ from datetime import datetime, timedelta, timezone
 from secrets import choice
 from typing import TYPE_CHECKING, Any, Final
 
-from hyperadmin.auth.backend import hash_password, verify_password
+from hyperadmin.auth.backend import ahash_password, averify_password
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -94,7 +94,7 @@ class EmailOTPService:
         code = "".join(choice(_DIGITS) for _ in range(_OTP_LENGTH))
         previous_entry = session.get(OTP_SESSION_KEY)
         session[OTP_SESSION_KEY] = {
-            "code_hash": hash_password(code),
+            "code_hash": await ahash_password(code),
             "issued_at": now.isoformat(),
             "attempts": 0,
             "user_id": user.id,
@@ -149,7 +149,7 @@ class EmailOTPService:
         if datetime.now(tz=timezone.utc) - issued_at > timedelta(seconds=self._ttl_seconds):
             return False
 
-        if not verify_password(code, entry["code_hash"]):
+        if not await averify_password(code, entry["code_hash"]):
             entry["attempts"] = int(entry.get("attempts", 0)) + 1
             return False
 
