@@ -198,9 +198,8 @@ class UpdateViewMixin(RelationViewMixin, InlineViewMixin):
         relation_widgets = await self._build_relation_widgets(
             request=request,
             field_names=self.form_include or [],
-            # A read-only relation is labelled from its stored key.
-            selected_values=stored if readonly else None,
             readonly=readonly,
+            submitted=True,
         )
         form = PydanticForm(
             self.model,
