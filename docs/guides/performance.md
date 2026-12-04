@@ -292,6 +292,28 @@ On a large table, name one or two columns, and give them a trigram index on Post
 [Indexes](#indexes)). The command palette's record search (`palette_search=True`) uses the same
 columns.
 
+### Searches that match few rows
+
+PostgreSQL does not know how many rows a pattern like `'%345678%'` matches, so it guesses
+(about one row in ten thousand). On a very large table that guess can lead it to read the table
+in sort order and test every row until it has a page, instead of asking the trigram index. When
+only a few hundred rows match, that means reading almost the whole table: 6 seconds for one
+search on 50 million rows.
+
+HyperAdmin avoids this on PostgreSQL. The list page counts the matching rows before it reads the
+page. When a search matches 10,000 rows or fewer, the page query first collects the keys of the
+matching rows (a `MATERIALIZED` CTE, which makes PostgreSQL use the index), sorts only those
+keys, and then reads the page rows by primary key. The same search then took about 15 ms.
+
+- A search that matches more than 10,000 rows keeps the plain query. When most rows match, reading
+  in sort order finds a page almost at once.
+- The rows and their order do not change. When the sort column has equal values, rows with the
+  same value come in primary-key order.
+- Nothing changes on SQLite or MySQL, for a list without a search, for a model with a composite
+  primary key, or for lists paged by cursor (`pagination_mode="cursor"`).
+- With `count_cache_ttl`, the cached total decides. A total that is out of date only picks the
+  slower of the two plans; the rows are still right.
+
 ## List totals
 
 The pager's total needs `count(*)`, which can take seconds on a table with millions of rows.

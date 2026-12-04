@@ -13,6 +13,7 @@ from hyperadmin.adapters._estimate import estimate_table_rows
 from hyperadmin.adapters._occ import claim_version
 from hyperadmin.adapters._relation_loading import relation_load_options
 from hyperadmin.adapters._search import contains_clause, detect_search_columns
+from hyperadmin.adapters._search_page import matches_first_applies, matches_first_page
 from hyperadmin.adapters.filtering import build_clauses
 from hyperadmin.adapters.introspection import coerce_column_value, introspect_primary_key
 from hyperadmin.adapters.introspection import datetime_kind as _introspect_datetime_kind
@@ -139,10 +140,9 @@ class SQLModelAdapter(BaseAdapter):
         """
         queryset_filters = self._resolve_queryset_filters()
         async with self._session() as session:
-            query = self._scoped_query(queryset_filters, filters, search, search_fields)
-
-            if load_relations:
-                query = query.options(*relation_load_options(self.model, load_relations))
+            scoped = self._scoped_query(queryset_filters, filters, search, search_fields)
+            options = relation_load_options(self.model, load_relations) if load_relations else []
+            query = scoped.options(*options)
 
             # Apply ordering
             if order_by:
@@ -167,7 +167,22 @@ class SQLModelAdapter(BaseAdapter):
 
             # Apply pagination
             offset = (page - 1) * page_size
-            query = query.offset(offset).limit(page_size)
+            if order_by and await matches_first_applies(
+                session,
+                search=search,
+                total=total_count,
+                composite=self.pk.composite,
+            ):
+                query = matches_first_page(
+                    scoped,
+                    self.model,
+                    pk_attr=self.pk.attr,
+                    order_by=order_by,
+                    offset=offset,
+                    limit=page_size,
+                ).options(*options)
+            else:
+                query = query.offset(offset).limit(page_size)
 
             # Get the rows
             results = await session.execute(query)

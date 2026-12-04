@@ -27,6 +27,11 @@ they bumped the minor version.
   email OTP service hashes and checks its codes the same way. At most 4 hashes run at once per
   worker. A sign-in for an unknown, inactive or password-less user now costs one hash check
   too, so the response time does not show whether the username exists.
+- On PostgreSQL, a list search that matches 10,000 rows or fewer now reads the matching keys first,
+  so the planner uses the search index instead of reading a very large table in sort order. On 50
+  million rows, a search matching 200 rows went from 6 s to about 15 ms. Broader searches, SQLite
+  and MySQL keep the plain query, and the rows and their order do not change. See
+  [Searches that match few rows](docs/guides/performance.md#searches-that-match-few-rows).
 
 ### Documentation
 
