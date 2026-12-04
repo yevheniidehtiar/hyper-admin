@@ -20,6 +20,14 @@ they bumped the minor version.
   `export_fields`, `export_formats` and `export_max_rows`; see
   [Import and export](docs/guides/import-export.md#export).
 
+### Performance
+
+- Signing in no longer blocks other requests. The built-in `SessionAuthBackend` checks the
+  password hash in a worker thread, after it has given its database connection back, and the
+  email OTP service hashes and checks its codes the same way. At most 4 hashes run at once per
+  worker. A sign-in for an unknown, inactive or password-less user now costs one hash check
+  too, so the response time does not show whether the username exists.
+
 ### Documentation
 
 - Added a [threat model](docs/security.md): what counts as a vulnerability in HyperAdmin, what it

@@ -11,7 +11,11 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.orm import noload
 from sqlmodel import select
 
-from hyperadmin.auth.backend import verify_password
+from hyperadmin.auth.backend import (
+    averify_dummy_password,
+    averify_password,
+    is_password_usable,
+)
 from hyperadmin.auth.models import User
 from hyperadmin.core.adapters import open_session, require_engine_or_session_factory
 
@@ -38,17 +42,22 @@ class SessionAuthBackend:
         return open_session(self.engine, self.session_factory)
 
     async def authenticate(self, username: str, password: str) -> User | None:
-        """Return the user if credentials are valid, else ``None``."""
+        """Return the user if credentials are valid, else ``None``.
+
+        The Argon2 check runs in a worker thread after the database session is
+        closed, so it neither blocks the event loop nor holds a pooled
+        connection. An unknown, inactive or password-less user still costs one
+        hash check, so response time does not reveal which usernames exist.
+        """
         async with self._session() as session:
             stmt = select(User).where(User.username == username)
             user = (await session.execute(stmt)).scalar_one_or_none()
-            if user is None:
-                return None
-            if not user.is_active:
-                return None
-            if not verify_password(password, user.password_hash):
-                return None
-            return user
+        if user is None or not user.is_active or not is_password_usable(user.password_hash):
+            await averify_dummy_password(password)
+            return None
+        if not await averify_password(password, user.password_hash):
+            return None
+        return user
 
     async def login(self, request: Any, user: User) -> None:
         """Start a fresh session holding only the user ID.
