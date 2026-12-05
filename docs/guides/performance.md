@@ -418,3 +418,10 @@ changes permissions and then keeps checking the same user object should call
 permission queries on repeat requests, see `HYPERADMIN_USER_CACHE_TTL` (`user_cache_ttl`, default
 `0`, at most 60 seconds) in
 [Add HyperAdmin to an existing FastAPI app](existing-app.md#8-going-to-production).
+
+## Many models
+
+Every page builds 20 to 30 links with `url_for`. HyperAdmin finds each route by name in an
+index instead of trying every route in turn, so a link costs a few microseconds whether you
+register 5 models or 300. The index notices routes you add later, so plugins and host routes
+added after startup still resolve.
