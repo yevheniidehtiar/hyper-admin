@@ -27,7 +27,10 @@ from jinja2 import pass_context
 
 # FastAPI itself imports ``get_route_path`` from here (see core/lifecycle.py).
 from starlette._utils import get_route_path
-from starlette.routing import NoMatchFound
+from starlette.applications import Starlette
+from starlette.routing import NoMatchFound, Router
+
+from hyperadmin.views.route_index import url_path_for
 
 if TYPE_CHECKING:
     from jinja2 import Environment
@@ -65,14 +68,37 @@ def admin_url_for(request: Request, name: str, /, **path_params: Any) -> URL:
     param literally named ``name`` or ``request`` resolves through
     ``**path_params`` instead of colliding with this function's own
     parameters.
+
+    Routes are found through :func:`hyperadmin.views.route_index.url_path_for`
+    instead of Starlette's walk over every route; the result is the same.
     """
     namespace = _namespace(request)
     if namespace:
         try:
-            return request.url_for(f"{namespace}:{name}", **path_params)
+            return _url_for(request, f"{namespace}:{name}", path_params)
         except NoMatchFound:
             pass
-    return request.url_for(name, **path_params)
+    return _url_for(request, name, path_params)
+
+
+def _url_for(request: Request, name: str, path_params: dict[str, Any]) -> URL:
+    """``request.url_for`` with the route found through the route index.
+
+    Uses the same router as Starlette's ``Request.url_for`` (``scope["router"]``,
+    else ``scope["app"]``) and builds the absolute URL the same way.
+    """
+    provider = request.scope.get("router") or request.scope.get("app")
+    router: Router | None = None
+    if isinstance(provider, Router):
+        router = provider
+    elif isinstance(provider, Starlette) and (
+        type(provider).url_path_for is Starlette.url_path_for
+    ):
+        router = provider.router
+    if router is None:
+        return request.url_for(name, **path_params)
+    url_path = url_path_for(router, name, **path_params)
+    return url_path.make_absolute_url(base_url=request.base_url)
 
 
 def install_namespaced_url_for(env: Environment) -> None:
