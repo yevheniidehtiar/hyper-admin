@@ -40,6 +40,7 @@ class RelationViewMixin(FormDataMixin):
         field_names: list[str],
         selected_values: dict[str, Any] | None = None,
         request: Request | None = None,
+        submitted: bool = False,
     ) -> dict[str, HtmxWidget]:
         """Return a widget override dict for relation fields detected by classify_field().
 
@@ -50,6 +51,11 @@ class RelationViewMixin(FormDataMixin):
         When the user may not view the target model, no target row is fetched:
         the widget only carries the currently selected key(s), labelled
         ``"<Model> (<pk>)"``, so saving the form keeps the stored value.
+
+        ``submitted=True`` builds the widgets a submitted form is read with. Reading
+        a submit needs only each widget's kind (single or multiple select); the
+        options, the preload decision and the popup link matter only when a form
+        is shown, and a failed submit renders a fresh form. So nothing is queried.
         """
         widgets: dict[str, HtmxWidget] = {}
         sv = selected_values or {}
@@ -80,6 +86,16 @@ class RelationViewMixin(FormDataMixin):
                 or dependent_fields.get(name)
                 or (dependency.depends_on if dependency else None)
             )
+            if submitted:
+                widgets[name] = relation_widget(
+                    choices_url=choices_url,
+                    choices=[],
+                    preload=meta.preload,
+                    multiple=meta.multiple,
+                    dependent_on=dependent_on,
+                    autocomplete=autocomplete,
+                )
+                continue
             choices: list[ChoiceItem]
             target = self._relation_target_for_field(name)
             if meta.preload and await self._exceeds_preload_threshold(target, row_counts):
@@ -378,7 +394,7 @@ class RelationViewMixin(FormDataMixin):
         if create_include and self.form_create_exclude:
             create_include = [f for f in create_include if f not in self.form_create_exclude]
         relation_widgets = await self._build_relation_widgets(
-            field_names=create_include or [], request=request
+            field_names=create_include or [], request=request, submitted=True
         )
         form = PydanticForm(
             self.model,

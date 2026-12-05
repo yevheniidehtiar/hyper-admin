@@ -167,6 +167,7 @@ class UpdateViewMixin(RelationViewMixin, InlineViewMixin):
         relation_widgets = await self._build_relation_widgets(
             request=request,
             field_names=self.form_include or [],
+            submitted=True,
         )
         form = PydanticForm(
             self.model,
