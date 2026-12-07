@@ -66,15 +66,15 @@ def test_version_exposed() -> None:
     assert "__version__" in hyperadmin.__all__
 
 
-def test_release_is_the_stable_1_0_0() -> None:
+def test_release_is_a_stable_1_x_version() -> None:
     """
-    Scenario: the release is the first stable version
+    Scenario: the release is a stable 1.x version
       Given the pyproject metadata
       When  the version and the classifiers are read
-      Then  the version is 1.0.0
+      Then  the version is a 1.x release
       And   the development status is Production/Stable
     """
-    assert _pyproject_version() == "1.0.0"
+    assert _pyproject_version().startswith("1.")
     assert '"Development Status :: 5 - Production/Stable"' in _PYPROJECT
     assert "Development Status :: 3 - Alpha" not in _PYPROJECT
 

@@ -177,7 +177,7 @@ HyperAdmin follows semantic versioning from 1.0.0.
 The distribution is `hyper-admin`; the import name is `hyperadmin`.
 
 ```bash
-pip install hyper-admin==1.0.0
+pip install hyper-admin==1.0.1
 ```
 
 ```python
