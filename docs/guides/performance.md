@@ -309,10 +309,13 @@ keys, and then reads the page rows by primary key. The same search then took abo
   in sort order finds a page almost at once.
 - The rows and their order do not change. When the sort column has equal values, rows with the
   same value come in primary-key order.
-- Nothing changes on SQLite or MySQL, for a list without a search, for a model with a composite
-  primary key, or for lists paged by cursor (`pagination_mode="cursor"`).
+- Nothing changes on SQLite or MySQL, for a list without a search, or for a model with a
+  composite primary key.
 - With `count_cache_ttl`, the cached total decides. A total that is out of date only picks the
   slower of the two plans; the rows are still right.
+- Lists paged by cursor (`pagination_mode="cursor"`) never count. They use the same plan only
+  when `count_cache_ttl` is on and the cache still holds the total of the same search, for
+  example from an earlier numbered page. Without a cached total they keep the plain query.
 
 ## List totals
 

@@ -12,6 +12,10 @@ matching keys first, in a ``MATERIALIZED`` common table expression the planner c
 into the outer query, so it must use the search index. Only the keys of the page are then
 sorted, and the page rows are read by primary key. The rows and their order stay the same,
 with the primary key as a tie-breaker on a sort column that holds duplicates.
+
+Cursor (keyset) pages use the same query with the cursor condition inside the common table
+expression and no offset. They never count, so they take it only when the count cache still
+holds the total of the same search.
 """
 
 from __future__ import annotations
@@ -32,26 +36,28 @@ MATCHES_FIRST_DIALECTS = frozenset({"postgresql"})
 
 
 async def matches_first_applies(
-    session: Any, *, search: str | None, total: int, composite: bool
+    session: Any, *, search: str | None, total: int | None, composite: bool
 ) -> bool:
     """Whether the page of a sorted list should be read with :func:`matches_first_page`.
 
     Only a search whose counted ``total`` is at most :data:`SELECTIVE_SEARCH_ROWS`, on a
     model with a single-column primary key, on a database in :data:`MATCHES_FIRST_DIALECTS`.
+    An unknown ``total`` (``None``, a cursor page without a cached count) keeps the plain query.
     """
-    if not search or composite or total > SELECTIVE_SEARCH_ROWS:
+    if not search or composite or total is None or total > SELECTIVE_SEARCH_ROWS:
         return False
     dialect = (await session.connection()).dialect
     return dialect.name in MATCHES_FIRST_DIALECTS
 
 
 def matches_first_page(
-    scoped: Any, model: Any, *, pk_attr: str, order_by: str, offset: int, limit: int
+    scoped: Any, model: Any, *, pk_attr: str, order_by: str, limit: int, offset: int = 0
 ) -> Any:
     """Return ``scoped`` sorted by ``order_by`` and paged, with the matching keys found first.
 
     ``scoped`` is ``select(model)`` with the list's ``WHERE`` clauses and no ordering,
-    paging or loader options; the caller adds its loader options to the result. The SQL is::
+    paging or loader options; the caller adds its loader options to the result. A keyset
+    page puts its cursor condition in ``scoped`` and leaves ``offset`` at 0. The SQL is::
 
         WITH search_matches AS MATERIALIZED (SELECT pk, sort AS sort_key FROM t WHERE ...)
         SELECT t.* FROM t

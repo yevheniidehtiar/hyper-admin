@@ -32,6 +32,10 @@ they bumped the minor version.
   million rows, a search matching 200 rows went from 6 s to about 15 ms. Broader searches, SQLite
   and MySQL keep the plain query, and the rows and their order do not change. See
   [Searches that match few rows](docs/guides/performance.md#searches-that-match-few-rows).
+- Lists paged by cursor (`pagination_mode="cursor"`) now get the same fast plan for a search
+  that matches 10,000 rows or fewer. Cursor pages never count, so this applies only when
+  `count_cache_ttl` is on and the cache holds the total of the same search. Otherwise the page
+  query does not change. The rows, their order and the next and previous cursors stay the same.
 - Links on admin pages are found faster. Each `url_for` used to try every route until one
   matched, which took up to 2-4 ms per link with 300 models. HyperAdmin now keeps an index of
   route names, so a link takes about 5 microseconds however many models you have. The URLs are

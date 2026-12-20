@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import ForeignKey, Integer, String, event, select
+from sqlalchemy import ForeignKey, Integer, String, event, literal, select, tuple_
 from sqlalchemy.dialects import mysql, postgresql
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -24,6 +24,8 @@ from hyperadmin.adapters._search import contains_clause
 from hyperadmin.adapters._search_page import matches_first_applies, matches_first_page
 from hyperadmin.adapters.sqlalchemy import SQLAlchemyAdapter
 from hyperadmin.adapters.sqlmodel import SQLModelAdapter
+from hyperadmin.core.adapters import KeysetFallbackWarning
+from hyperadmin.core.cache import InMemoryTTLCache
 from hyperadmin.core.filtering import FilterCondition
 
 pytestmark = pytest.mark.anyio
@@ -299,3 +301,212 @@ def test_the_postgres_page_query_collects_keys_in_a_materialized_cte() -> None:
     assert sql.count("ILIKE") == 1
     assert "ORDER BY search_matches.sort_key DESC, search_matches.pk DESC" in sql
     assert sql.rstrip().endswith("ORDER BY search_page_part.stock DESC, search_page_part.id DESC")
+
+
+# Cursor (keyset) pages. They never count, so they read the matching keys first only when
+# the count cache still holds the total of the same search.
+
+
+def _cursor_adapter(engine: AsyncEngine, model: Any = Part, *, cache: bool = True) -> Any:
+    adapter = SQLModelAdapter(model, engine=engine)
+    adapter.pagination_mode = "cursor"
+    if cache:
+        adapter.count_cache = InMemoryTTLCache()
+        adapter.count_cache_ttl = 60
+    return adapter
+
+
+async def _walk(adapter: Any, **kwargs: Any) -> tuple[list[list[int]], list[list[int]]]:
+    """Every page forwards along ``next_cursor``, then backwards along ``prev_cursor``."""
+    forwards: list[list[int]] = []
+    result = await adapter.list_paginated(page_size=3, **kwargs)
+    forwards.append(_ids(result.items))
+    while result.next_cursor is not None:
+        result = await adapter.list_paginated(page_size=3, cursor=result.next_cursor, **kwargs)
+        forwards.append(_ids(result.items))
+    backwards = [_ids(result.items)]
+    while result.prev_cursor is not None:
+        result = await adapter.list_paginated(page_size=3, cursor=result.prev_cursor, **kwargs)
+        backwards.append(_ids(result.items))
+    return forwards, backwards
+
+
+async def test_cursor_pages_return_the_same_rows_in_the_same_order(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Scenario: cursor pages of a selective search keep their rows and order
+      Given 40 parts, three searches, three filters, six sorts, each total in the count cache
+      When  every cursor page is walked forwards and back, with the plain query and with
+            the matches-first page
+      Then  both walks return the same pages, rows and order
+    """
+    adapter = _cursor_adapter(engine)
+    cases = itertools.product(SEARCHES, FILTERS, [*ORDERS, "stock", "-stock"])
+    for search, filters, order_by in cases:
+        kwargs = {"search": search, "filters": filters, "order_by": order_by}
+        await adapter.list(page_size=3, **kwargs)
+        monkeypatch.setattr(_search_page, "MATCHES_FIRST_DIALECTS", frozenset())
+        plain = await _walk(adapter, **kwargs)
+        monkeypatch.setattr(_search_page, "MATCHES_FIRST_DIALECTS", frozenset({"sqlite"}))
+        rewritten = await _walk(adapter, **kwargs)
+        assert rewritten == plain, kwargs
+
+
+@pytest.mark.usefixtures("on_sqlite")
+async def test_cursor_pages_of_a_selective_search_read_the_matching_keys_first(
+    engine: AsyncEngine, statements: list[str]
+) -> None:
+    """
+    Scenario: a cursor page of a selective search uses the search index
+      Given a "Steel" search counted at 10 rows in the count cache
+      When  the second cursor page, sorted by -stock, is listed with its vendor
+      Then  the page query collects the keys after the cursor in a MATERIALIZED CTE
+      And   the vendor relation is still loaded
+      And   the next and previous cursors still lead to the neighbouring pages
+    """
+    adapter = _cursor_adapter(engine)
+    kwargs: dict[str, Any] = {"search": "Steel", "order_by": "-stock"}
+    _, total = await adapter.list(page_size=4, **kwargs)
+    assert total == 10
+    first = await adapter.list_paginated(page_size=4, **kwargs)
+    statements.clear()
+    second = await adapter.list_paginated(
+        page_size=4, cursor=first.next_cursor, load_relations=["vendor"], **kwargs
+    )
+    page_sql = next(sql for sql in statements if "search_matches" in sql)
+    assert "search_matches AS MATERIALIZED" in page_sql
+    assert all(item.vendor.name.startswith("Vendor") for item in second.items)
+    back = await adapter.list_paginated(page_size=4, cursor=second.prev_cursor, **kwargs)
+    assert _ids(back.items) == _ids(first.items)
+    third = await adapter.list_paginated(page_size=4, cursor=second.next_cursor, **kwargs)
+    listed = _ids(first.items) + _ids(second.items) + _ids(third.items)
+    assert len(set(listed)) == len(listed) == 10
+    assert third.next_cursor is None
+
+
+async def _cursor_statements(
+    adapter: Any, statements: list[str], *, count: bool = True, **kwargs: Any
+) -> list[str]:
+    """The statements of one cursor page, after counting the list into the cache."""
+    if count:
+        await adapter.list(page_size=4, **kwargs)
+    statements.clear()
+    await adapter.list_paginated(page_size=4, **kwargs)
+    return statements
+
+
+@pytest.mark.usefixtures("on_sqlite")
+async def test_a_cursor_page_without_a_known_count_keeps_the_plain_query(
+    engine: AsyncEngine, statements: list[str]
+) -> None:
+    """
+    Scenario: a cursor page without a cached total keeps the plain query
+      Given no count cache, and then a count cache that holds no total for the search
+      When  a cursor page of a selective search is listed
+      Then  no statement uses the matches-first CTE
+    """
+    uncached = _cursor_adapter(engine, cache=False)
+    seen = await _cursor_statements(uncached, statements, search="Steel", order_by="name")
+    assert not any("search_matches" in sql for sql in seen)
+    cold = _cursor_adapter(engine)
+    seen = await _cursor_statements(cold, statements, count=False, search="Steel", order_by="name")
+    assert not any("search_matches" in sql for sql in seen)
+
+
+@pytest.mark.usefixtures("on_sqlite")
+async def test_a_broad_search_keeps_the_plain_cursor_page(
+    engine: AsyncEngine, statements: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Scenario: a cursor page of a broad search keeps the plain query
+      Given a matches-first cap of 5 rows
+      When  a cursor page of a search counted at 20 rows is listed
+      Then  no statement uses the matches-first CTE
+    """
+    monkeypatch.setattr(_search_page, "SELECTIVE_SEARCH_ROWS", 5)
+    seen = await _cursor_statements(
+        _cursor_adapter(engine), statements, search="Bolt", order_by="id"
+    )
+    assert not any("search_matches" in sql for sql in seen)
+
+
+@pytest.mark.usefixtures("on_sqlite")
+async def test_a_cursor_page_without_search_keeps_the_plain_query(
+    engine: AsyncEngine, statements: list[str]
+) -> None:
+    """
+    Scenario: a cursor page without a search term is not rewritten
+      Given a filtered list counted in the count cache
+      When  its cursor page is listed
+      Then  no statement uses the matches-first CTE
+    """
+    seen = await _cursor_statements(
+        _cursor_adapter(engine), statements, filters={"vendor_id": 1}, order_by="id"
+    )
+    assert not any("search_matches" in sql for sql in seen)
+
+
+@pytest.mark.usefixtures("on_sqlite")
+async def test_a_composite_primary_key_keeps_the_plain_cursor_page(
+    engine: AsyncEngine, statements: list[str]
+) -> None:
+    """
+    Scenario: a model with a composite primary key is not rewritten in cursor mode
+      Given a model keyed by two columns, its search counted in the count cache
+      When  a cursor page of the search is listed
+      Then  no statement uses the matches-first CTE
+    """
+    async with engine.begin() as conn:
+        await conn.execute(Pair.__table__.insert(), [{"left": 1, "right": 2, "name": "ab"}])
+    adapter = _cursor_adapter(engine, Pair)
+    with pytest.warns(KeysetFallbackWarning):
+        seen = await _cursor_statements(adapter, statements, search="a", order_by="name")
+    assert not any("search_matches" in sql for sql in seen)
+
+
+async def test_sqlite_keeps_the_plain_cursor_page(
+    engine: AsyncEngine, statements: list[str]
+) -> None:
+    """
+    Scenario: SQLite keeps the plain cursor page
+      Given the default settings, on SQLite, a selective search counted in the count cache
+      When  its cursor page is listed
+      Then  no statement uses the matches-first CTE
+    """
+    seen = await _cursor_statements(
+        _cursor_adapter(engine), statements, search="Steel", order_by="name"
+    )
+    assert not any("search_matches" in sql for sql in seen)
+
+
+async def test_an_unknown_total_never_applies_the_rewrite() -> None:
+    """
+    Scenario: a search without a known total is not rewritten
+      Given a selective search whose total is unknown
+      When  the decision is made on PostgreSQL
+      Then  the plain query is kept
+    """
+    session = _session(postgresql.dialect())
+    assert not await matches_first_applies(session, search="345", total=None, composite=False)
+
+
+def test_the_postgres_cursor_page_keeps_the_cursor_inside_the_cte() -> None:
+    """
+    Scenario: the PostgreSQL cursor page filters by the cursor inside the CTE
+      Given a search on name and a cursor after (stock 3, id 17), sorted by stock
+      When  the matches-first page is compiled for PostgreSQL with a limit and no offset
+      Then  the search and the cursor condition run only inside the MATERIALIZED CTE
+      And   the keys are sorted by (stock, id) ascending and limited
+    """
+    after = tuple_(Part.stock, Part.id) > tuple_(literal(3), literal(17))
+    scoped = select(Part).where(contains_clause(Part.name, "345678"), after)
+    statement = matches_first_page(scoped, Part, pk_attr="id", order_by="stock", limit=26)
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    cte, outer = sql.split(")\n SELECT search_page_part.id, ", 1)
+    assert cte.startswith("WITH search_matches AS MATERIALIZED")
+    assert "ILIKE" in cte
+    assert "(search_page_part.stock, search_page_part.id) >" in cte
+    assert "ILIKE" not in outer
+    assert "ORDER BY search_matches.sort_key ASC, search_matches.pk ASC" in outer
+    assert sql.rstrip().endswith("ORDER BY search_page_part.stock ASC, search_page_part.id ASC")

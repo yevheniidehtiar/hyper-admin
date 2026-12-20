@@ -279,6 +279,15 @@ class SQLModelAdapter(BaseAdapter):
                     stacklevel=2,
                 )
             else:
+                known_total = await self._known_count(
+                    filters=normalize_filters(filters),
+                    search=search,
+                    search_fields=search_fields,
+                    queryset_filters=queryset_filters,
+                )
+                matches_first = await matches_first_applies(
+                    session, search=search, total=known_total, composite=self.pk.composite
+                )
                 return await self._keyset_page(
                     session,
                     scoped,
@@ -287,6 +296,7 @@ class SQLModelAdapter(BaseAdapter):
                     cursor=decoded,
                     page_size=page_size,
                     load_relations=load_relations,
+                    matches_first=matches_first,
                 )
         items, total = await self.list(
             page=page,
@@ -392,7 +402,7 @@ class SQLModelAdapter(BaseAdapter):
                 return
             cursor = decode_cursor(page.next_cursor)
 
-    async def _keyset_page(
+    async def _keyset_page(  # noqa: PLR0913 - one keyset page and how to read it
         self,
         session: Any,
         scoped: Any,
@@ -402,11 +412,14 @@ class SQLModelAdapter(BaseAdapter):
         cursor: Cursor | None,
         page_size: int,
         load_relations: builtins.list[str] | None,
+        matches_first: bool = False,
     ) -> ListResult:
         """Fetch one keyset page of ``scoped`` after (or before) ``cursor``.
 
         Fetches ``page_size + 1`` rows: the extra row only signals that another page
-        exists in the paging direction and is not returned.
+        exists in the paging direction and is not returned. With ``matches_first`` (a
+        selective search whose total is cached) the page reads the matching keys first,
+        like an offset page (see :func:`~hyperadmin.adapters._search_page.matches_first_page`).
         """
         pk_attr = self.pk.attr
         pk_col = getattr(self.model, pk_attr)
@@ -427,11 +440,21 @@ class SQLModelAdapter(BaseAdapter):
                 row = tuple_(sort_col, pk_col)
                 bound = tuple_(literal(key_sort, sort_col.type), literal(key_pk, pk_col.type))
                 query = query.where(row < bound if scan_desc else row > bound)
-        order_cols = [pk_col] if on_pk else [sort_col, pk_col]
-        query = query.order_by(*(c.desc() if scan_desc else c.asc() for c in order_cols))
-        if load_relations:
-            query = query.options(*relation_load_options(self.model, load_relations))
-        rows = list((await session.execute(query.limit(page_size + 1))).unique().scalars())
+        options = relation_load_options(self.model, load_relations) if load_relations else []
+        if matches_first:
+            query = matches_first_page(
+                query,
+                self.model,
+                pk_attr=pk_attr,
+                order_by=f"-{sort_attr}" if scan_desc else sort_attr,
+                limit=page_size + 1,
+            )
+        else:
+            order_cols = [pk_col] if on_pk else [sort_col, pk_col]
+            query = query.order_by(*(c.desc() if scan_desc else c.asc() for c in order_cols))
+            query = query.limit(page_size + 1)
+        query = query.options(*options)
+        rows = list((await session.execute(query)).unique().scalars())
         more = len(rows) > page_size
         items = rows[:page_size]
         if backwards:

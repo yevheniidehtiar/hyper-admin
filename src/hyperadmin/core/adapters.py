@@ -404,8 +404,48 @@ class BaseAdapter(ABC):
                 _TOTAL_IS_ESTIMATE.set(True)
                 return estimate
         cache = self.count_cache
-        if cache is None or self.count_cache_ttl <= 0:
+        key = self._count_cache_key(filters, search, search_fields, queryset_filters)
+        if cache is None or key is None:
             return await compute()
+        cached = await cache.get(key)
+        if cached is not None:
+            return cached
+        total = await compute()
+        await cache.set(key, total, self.count_cache_ttl)
+        return total
+
+    async def _known_count(
+        self,
+        *,
+        filters: Sequence[FilterCondition],
+        search: str | None,
+        search_fields: Sequence[str] | None,
+        queryset_filters: Mapping[str, Any],
+    ) -> int | None:
+        """Return the list total from :attr:`count_cache` without counting, or ``None``.
+
+        Cursor pages never count; this reads a total that an earlier counted list of the
+        same query left in the cache.
+        """
+        key = self._count_cache_key(filters, search, search_fields, queryset_filters)
+        if self.count_cache is None or key is None:
+            return None
+        cached = await self.count_cache.get(key)
+        return cast("int | None", cached)
+
+    def _count_cache_key(
+        self,
+        filters: Sequence[FilterCondition],
+        search: str | None,
+        search_fields: Sequence[str] | None,
+        queryset_filters: Mapping[str, Any],
+    ) -> tuple[Any, ...] | None:
+        """The :attr:`count_cache` key of a list query; ``None`` when caching is off.
+
+        A query whose values cannot be hashed has no key and bypasses the cache.
+        """
+        if self.count_cache is None or self.count_cache_ttl <= 0:
+            return None
         key = (
             self._count_cache_model_key(),
             tuple(filters),
@@ -417,13 +457,8 @@ class BaseAdapter(ABC):
             hash(key)
         except TypeError:
             logger.debug("count cache bypassed for %s: unhashable filter value", key[0])
-            return await compute()
-        cached = await cache.get(key)
-        if cached is not None:
-            return cached
-        total = await compute()
-        await cache.set(key, total, self.count_cache_ttl)
-        return total
+            return None
+        return key
 
     async def _estimated_total(self) -> int | None:
         """The planner's whole-table row estimate when it is large enough to use, else ``None``.
