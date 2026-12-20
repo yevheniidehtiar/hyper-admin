@@ -1,0 +1,88 @@
+{#- The list rows alone (filter library SDD): the fragment an HTMX filter
+    request swaps in place of the current <tbody>, keeping the header,
+    sidebar and pager where they are. Included by components/table.html.
+
+    Rows (st-v059-list-02): the title cell is a <th scope="row"> holding the
+    row link (data-testid="row-link") to the edit page for users who may
+    change the record, the detail page otherwise; CSS stretches it over the
+    whole row, and the checkbox, inline-edit cells, links inside cells and the
+    delete button sit above it.
+
+    Delete (st-v059-list-03): a ghost icon button, only for users who may
+    delete; it opens the shared confirm dialog (components/confirm_delete_dialog.html). -#}
+{%- set numeric_cols = namespace(names=[]) -%}
+{%- for field in fields -%}
+    {%- set seen = namespace(numeric=false) -%}
+    {%- for row in items -%}{%- if not seen.numeric and row[field] is ha_decimal -%}{%- set seen.numeric = true -%}{%- endif -%}{%- endfor -%}
+    {%- if seen.numeric -%}{%- set numeric_cols.names = numeric_cols.names + [field] -%}{%- endif -%}
+{%- endfor -%}
+{%- from "components/_icons.html" import icon -%}
+{%- from "components/tooltip.html" import tip -%}
+{%- from "components/pill.html" import pill -%}
+{%- import "components/_row_access.html" as rows with context -%}
+{%- from "components/export_menu.html" import export_note with context -%}
+<tbody id="model-list-body" class="ha-table-body" data-testid="list-body"
+       {%- if export %} data-export-query="{{ export.query }}" data-export-note="{{ export_note(export)|trim }}"{% endif %}>
+    {%- for item in items -%}
+    {%- set item_pk = item|ha_pk(pk_attr|default('id')) -%}
+    {%- set item_label = item._label if item._label is defined else item_pk -%}
+    {%- set row_url = url_for(rows.url_name, item_id=item_pk) if rows.target else none -%}
+    <tr class="ha-table-row{{ ' ha-table-row--link' if row_url }}" data-testid="list-row" data-pk="{{ item_pk }}">
+        {%- if bulk_actions -%}
+        <td class="ha-table-cell ha-col-check" data-label="{{ _('Select') }}">
+            <label class="ha-check">
+                <input type="checkbox" name="ids" value="{{ item_pk }}" form="bulk-action-form"
+                       data-testid="bulk-checkbox" />
+                <span class="ha-sr-only">{% trans pk=item_pk %}Select {{ pk }}{% endtrans %}</span>
+            </label>
+        </td>
+        {%- endif -%}
+        {%- for field in fields -%}
+            {%- set cell_label = (verbose_name|default(model_name)) if field == '__str__' else (field_labels[field] if field_labels is defined and field in field_labels else field.replace('_', ' ').title()) -%}
+            {%- if list_editable and field in list_editable and field != pk_attr|default('id') -%}
+                {%- include "components/inline_cell.html" -%}
+            {%- else -%}
+                {%- set cell_pill = item[field]|ha_pill(item) -%}
+                {%- set cell_num = item[field] is ha_decimal -%}
+                {%- set cell_value -%}{%- if item[field] is none -%}<span class="ha-text-muted">&mdash;</span>{%- elif item._thumbs is defined and field in item._thumbs -%}{%- set thumb_src = item._thumbs[field] -%}{%- set thumb_label = cell_label -%}{%- set thumb_size = 40 -%}{%- include "components/thumbnail.html" -%}{%- elif cell_pill -%}{{- pill(cell_pill[0], cell_pill[1], testid='row-status') -}}{%- elif cell_num -%}{{- item[field]|ha_number -}}{%- else -%}{{- item[field]|ha_display -}}{%- endif -%}{%- endset -%}
+                {%- if field == rows.title_field -%}
+                <th class="ha-table-cell ha-table-title" scope="row" data-label="{{ cell_label }}">
+                    {%- if row_url -%}
+                    <a class="ha-row-link" href="{{ row_url }}" data-testid="row-link">
+                        {{- cell_value -}}
+                        {%- if item[field] is none %}<span class="ha-sr-only">{{ item_label }}</span>{% endif -%}
+                    </a>
+                    {%- else -%}
+                    {{- cell_value -}}
+                    {%- endif -%}
+                </th>
+                {%- else -%}
+                <td class="ha-table-cell{{ ' ha-num' if cell_num or field in numeric_cols.names }}{{ ' ha-cell-pill' if cell_pill }}" data-label="{{ cell_label }}">{{- cell_value -}}</td>
+                {%- endif -%}
+            {%- endif -%}
+        {%- endfor -%}
+        {%- if rows.end_cell -%}
+        <td class="ha-table-cell ha-table-cell-center ha-col-end" data-label="{{ _('Actions') }}">
+            <div class="ha-row-actions">
+            {%- if rows.may_delete -%}
+            {%- call tip(_('Delete')) -%}
+            <button type="button" class="ha-btn ha-btn--icon ha-btn--ghost ha-btn--danger-icon" data-testid="row-delete-btn"
+                    aria-label="{% trans name=item_label %}Delete {{ name }}{% endtrans %}"
+                    data-ha-confirm-delete="{{- url_for(model_name|lower ~ '-delete', item_id=item_pk) -}}"
+                    data-ha-label="{{ item_label }}">
+                {{- icon('trash-2') -}}
+            </button>
+            {%- endcall -%}
+            {%- endif -%}
+            {%- if rows.open_cell and row_url -%}
+            <a class="ha-row-link ha-row-open" href="{{ row_url }}" data-testid="row-link"
+               aria-label="{% trans name=item_label %}Open {{ name }}{% endtrans %}">
+                {{- icon('chevron-right', 'ha-icon--mirror') -}}
+            </a>
+            {%- endif -%}
+            </div>
+        </td>
+        {%- endif -%}
+    </tr>
+    {%- endfor -%}
+</tbody>

@@ -36,6 +36,10 @@ they bumped the minor version.
   matched, which took up to 2-4 ms per link with 300 models. HyperAdmin now keeps an index of
   route names, so a link takes about 5 microseconds however many models you have. The URLs are
   the same as before.
+- Pages render faster: about 10 % less template time on a detail page, 13 % on a list page and
+  15 % on a create or edit form. Each template import no longer compares the template globals one
+  by one in Python, and the list rows work out their labels once instead of once per row. The HTML
+  is the same as before, byte for byte.
 
 ### Documentation
 

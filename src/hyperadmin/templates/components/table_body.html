@@ -20,16 +20,22 @@
 {%- from "components/tooltip.html" import tip -%}
 {%- from "components/pill.html" import pill -%}
 {%- import "components/_row_access.html" as rows with context -%}
-{%- from "components/export_menu.html" import export_note with context -%}
+{%- from "components/export_menu.html" import export_note -%}
 <tbody id="model-list-body" class="ha-table-body" data-testid="list-body"
        {%- if export %} data-export-query="{{ export.query }}" data-export-note="{{ export_note(export)|trim }}"{% endif %}>
+    {#- Same for every row: worked out once here, not once per row or cell. -#}
+    {%- set body_pk_attr = pk_attr|default('id') -%}
+    {%- set body_select_label = _('Select') if bulk_actions else '' -%}
+    {%- set body_actions_label = _('Actions') if rows.end_cell else '' -%}
+    {%- set body_delete_label = _('Delete') if rows.may_delete else '' -%}
+    {%- set body_delete_route = model_name|lower ~ '-delete' -%}
     {%- for item in items -%}
-    {%- set item_pk = item|ha_pk(pk_attr|default('id')) -%}
+    {%- set item_pk = item|ha_pk(body_pk_attr) -%}
     {%- set item_label = item._label if item._label is defined else item_pk -%}
     {%- set row_url = url_for(rows.url_name, item_id=item_pk) if rows.target else none -%}
     <tr class="ha-table-row{{ ' ha-table-row--link' if row_url }}" data-testid="list-row" data-pk="{{ item_pk }}">
         {%- if bulk_actions -%}
-        <td class="ha-table-cell ha-col-check" data-label="{{ _('Select') }}">
+        <td class="ha-table-cell ha-col-check" data-label="{{ body_select_label }}">
             <label class="ha-check">
                 <input type="checkbox" name="ids" value="{{ item_pk }}" form="bulk-action-form"
                        data-testid="bulk-checkbox" />
@@ -39,7 +45,7 @@
         {%- endif -%}
         {%- for field in fields -%}
             {%- set cell_label = (verbose_name|default(model_name)) if field == '__str__' else (field_labels[field] if field_labels is defined and field in field_labels else field.replace('_', ' ').title()) -%}
-            {%- if list_editable and field in list_editable and field != pk_attr|default('id') -%}
+            {%- if list_editable and field in list_editable and field != body_pk_attr -%}
                 {%- include "components/inline_cell.html" -%}
             {%- else -%}
                 {%- set cell_pill = item[field]|ha_pill(item) -%}
@@ -62,13 +68,13 @@
             {%- endif -%}
         {%- endfor -%}
         {%- if rows.end_cell -%}
-        <td class="ha-table-cell ha-table-cell-center ha-col-end" data-label="{{ _('Actions') }}">
+        <td class="ha-table-cell ha-table-cell-center ha-col-end" data-label="{{ body_actions_label }}">
             <div class="ha-row-actions">
             {%- if rows.may_delete -%}
-            {%- call tip(_('Delete')) -%}
+            {%- call tip(body_delete_label) -%}
             <button type="button" class="ha-btn ha-btn--icon ha-btn--ghost ha-btn--danger-icon" data-testid="row-delete-btn"
                     aria-label="{% trans name=item_label %}Delete {{ name }}{% endtrans %}"
-                    data-ha-confirm-delete="{{- url_for(model_name|lower ~ '-delete', item_id=item_pk) -}}"
+                    data-ha-confirm-delete="{{- url_for(body_delete_route, item_id=item_pk) -}}"
                     data-ha-label="{{ item_label }}">
                 {{- icon('trash-2') -}}
             </button>

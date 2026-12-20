@@ -201,6 +201,10 @@ class Admin:
         template_dirs = self.settings.template_dirs
         template_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates")
         self.templates = Jinja2Templates(directory=[*template_dirs, template_dir])
+        # Template globals whose keys() Jinja compares in C on every {% import %}.
+        from hyperadmin.views.template_globals import install_template_globals
+
+        install_template_globals(self.templates.env)
         # Wire jinja2.ext.i18n + per-request gettext callables (C1-C). The
         # callables read translations from a context var populated by
         # LocaleMiddleware; outside a request they pass msgids through.
