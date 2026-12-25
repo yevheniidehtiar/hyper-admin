@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Union, get_args, get_o
 from markupsafe import Markup
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
+from pydantic_core import PydanticUndefined
 
 from hyperadmin.core.choices import ChoiceItem
 from hyperadmin.core.display import get_enum_label
@@ -36,7 +37,7 @@ except ImportError:
     _HAS_CLASSIFY = False
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Collection, Mapping
 
     from starlette.requests import Request
     from starlette.templating import Jinja2Templates
@@ -190,6 +191,23 @@ class HtmxWidget:
             "widget": self,
         }
         return Markup(templates.get_template(self.template_path).render(context))  # noqa: S704
+
+
+class ReadOnlyWidget(HtmxWidget):
+    """Shows a field's value as text, with no input.
+
+    ``inner`` is the widget the field would otherwise use: it supplies the choice
+    labels and keeps the field's label.
+    """
+
+    def __init__(self, inner: HtmxWidget):
+        super().__init__(template_path="widgets/readonly.html")
+        self.inner = inner
+
+    def selected_labels(self, form_field: FormField) -> list[str]:
+        """Labels of the choices that match the field's value."""
+        choices = getattr(self.inner, "choices", None) or []
+        return [c["label"] for c in choices if form_field.is_selected(c["value"])]
 
 
 class TextInput(HtmxWidget):
@@ -548,10 +566,16 @@ class FormField:
         if t:
             return t
         name = self.name
+        widget = self.widget.inner if isinstance(self.widget, ReadOnlyWidget) else self.widget
         # A foreign-key picker is labelled by what it points at, not by its column.
-        if isinstance(self.widget, RelationSelectWidget) and name.endswith("_id") and len(name) > 3:
+        if isinstance(widget, RelationSelectWidget) and name.endswith("_id") and len(name) > 3:
             name = name[: -len("_id")]
         return name.replace("_", " ").capitalize()
+
+    @property
+    def readonly(self) -> bool:
+        """Whether the field is shown as text and ignores submitted values."""
+        return isinstance(self.widget, ReadOnlyWidget)
 
     @property
     def required(self) -> bool:
@@ -630,6 +654,7 @@ class PydanticForm:
         pk_editable: bool = False,
         timezone: tzinfo = dt_timezone.utc,
         datetime_kind: Callable[[str], DateTimeKind | None] | None = None,
+        readonly: Collection[str] = (),
     ) -> None:
         """Build a form over ``model``'s fields.
 
@@ -641,12 +666,14 @@ class PydanticForm:
             datetime_kind: Resolves a field to ``"aware"`` or ``"naive"``
                 (typically ``adapter.datetime_kind``). Fields it returns ``None``
                 for fall back to their annotation.
+            readonly: Fields shown as text; :meth:`bind` leaves their value alone.
         """
         self.model = model
         self.pk_attr = pk_attr
         self.pk_editable = pk_editable
         self.timezone = timezone
         self.datetime_kind = datetime_kind
+        self.readonly = frozenset(readonly)
         self.widgets = widgets or {}
         self.include = set(include or [])
         self.exclude = set(exclude or [])
@@ -807,6 +834,8 @@ class PydanticForm:
             keeps_null = (
                 isinstance(widget, CheckboxInput) and name in self.initial and value is None
             )
+            if name in self.readonly:
+                widget, keeps_null = ReadOnlyWidget(widget), False
             field_map[name] = FormField(
                 name=name, model_field=field, widget=widget, value=value, keeps_null=keeps_null
             )
@@ -873,7 +902,8 @@ class PydanticForm:
     def bind(self, data: dict[str, Any]) -> None:
         """Set each field's value from ``data`` (missing keys become ``None``)."""
         for f in self.fields:
-            f.value = data.get(f.name)
+            if not f.readonly:
+                f.value = data.get(f.name)
 
     def _field_datetime_kind(self, form_field: FormField) -> DateTimeKind | None:
         """The datetime kind of a datetime-annotated field, else ``None``.
@@ -1041,6 +1071,8 @@ class InlineFormset:
     errors: dict[int, dict[str, ErrorList]] = dc_field(default_factory=dict)
     add_row_url: str = ""
     pk: PrimaryKeyInfo = DEFAULT_PK
+    #: Stored values of the existing child rows by key, for read-only fields.
+    stored: dict[Any, dict[str, Any]] = dc_field(default_factory=dict)
 
     @property
     def prefix(self) -> str:
@@ -1050,7 +1082,12 @@ class InlineFormset:
     @property
     def display_fields(self) -> list[str]:
         """Return field names shown in each row."""
-        return self.spec.get_display_fields(pk_attr=self.pk.attr)
+        fields = self.spec.get_display_fields(pk_attr=self.pk.attr)
+        if not self.spec.readonly_fields:
+            return fields
+        # A sensitive read-only field has nothing to show and nothing to enter.
+        hidden = self.sensitive_fields.intersection(self.spec.readonly_fields)
+        return [name for name in fields if name not in hidden]
 
     @property
     def sensitive_fields(self) -> set[str]:
@@ -1091,6 +1128,11 @@ class InlineFormset:
             widget = _pick_inline_widget(name, fi)
             # Sensitive values are write-only: an empty input keeps the stored value.
             value = None if name in sensitive else vals.get(name)
+            if name in self.spec.readonly_fields:
+                if name not in vals:
+                    value = fi.get_default(call_default_factory=False)
+                    value = None if value is PydanticUndefined else value
+                widget = ReadOnlyWidget(widget)
             fields.append(FormField(name=name, model_field=fi, widget=widget, value=value))
         return InlineFormRow(index=index, fields=fields, pk=pk)
 
@@ -1154,6 +1196,8 @@ class InlineFormset:
 
             has_data = False
             for field_name in self.display_fields:
+                if field_name in self.spec.readonly_fields:
+                    continue
                 key = f"{prefix}-{i}-{field_name}"
                 val = form_data.get(key, "")
                 row_data[field_name] = val
@@ -1188,7 +1232,11 @@ class InlineFormset:
                 continue
 
             # Build full data dict including FK
-            data = {k: v for k, v in row.items() if not k.startswith("_")}
+            readonly = self.spec.readonly_fields
+            data = {k: v for k, v in row.items() if not k.startswith("_") and k not in readonly}
+            # An existing row validates with its stored read-only values.
+            stored = self.stored.get(row.get("_pk"), {})
+            data.update({k: stored[k] for k in readonly if k in stored})
             if parent_pk is not None:
                 data[self.spec.fk_field] = parent_pk
             else:
@@ -1207,7 +1255,8 @@ class InlineFormset:
                 instance = schema_for(self.spec.model).model_validate(
                     _FormData(data, self.spec.model)
                 )
-                result = instance.model_dump()
+                # Read-only values are never written.
+                result = instance.model_dump(exclude=set(readonly))
                 if "_pk" in row:
                     result["_pk"] = row["_pk"]
                 valid.append(result)
@@ -1245,6 +1294,10 @@ class InlineFormset:
             pk_val = form_data.get(pk_key)
             pk_info = self._submitted_pk(pk_val) if pk_val is not None else {}
             pk = pk_info.get("_pk", pk_info.get("_pk_invalid"))
+            for name in self.spec.readonly_fields:
+                vals.pop(name, None)
+                if name in self.stored.get(pk_info.get("_pk"), {}):
+                    vals[name] = self.stored[pk_info["_pk"]][name]
 
             row = self._build_row(i, values=vals, pk=pk)
             if "_pk_invalid" in pk_info:

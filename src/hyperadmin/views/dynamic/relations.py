@@ -40,6 +40,7 @@ class RelationViewMixin(FormDataMixin):
         field_names: list[str],
         selected_values: dict[str, Any] | None = None,
         request: Request | None = None,
+        readonly: frozenset[str] = frozenset(),
     ) -> dict[str, HtmxWidget]:
         """Return a widget override dict for relation fields detected by classify_field().
 
@@ -82,6 +83,19 @@ class RelationViewMixin(FormDataMixin):
             )
             choices: list[ChoiceItem]
             target = self._relation_target_for_field(name)
+            if name in readonly:
+                # Only the stored key needs a label; no other option is offered.
+                widgets[name] = relation_widget(
+                    choices_url=choices_url,
+                    choices=await self._stored_choices(request, name, rel_name, sv.get(name)),
+                    preload=True,
+                    multiple=meta.multiple,
+                    dependent_on=dependent_on,
+                    autocomplete=False,
+                    placeholder=None,
+                    popup_url=None,
+                )
+                continue
             if meta.preload and await self._exceeds_preload_threshold(target, row_counts):
                 meta = replace(meta, preload=False)
             if request is not None and not await self._may_view_related(request, target):
@@ -110,6 +124,18 @@ class RelationViewMixin(FormDataMixin):
                 popup_url=popup_url,
             )
         return widgets
+
+    async def _stored_choices(
+        self, request: Request | None, name: str, rel_name: str, stored: Any
+    ) -> list[ChoiceItem]:
+        """Labelled choices for the stored key(s) of relation field ``name`` only."""
+        values = stored if isinstance(stored, (list, tuple, set)) else [stored]
+        keys = [str(k) for k in values if k not in (None, "")]
+        target = self._relation_target_for_field(name)
+        if request is not None and not await self._may_view_related(request, target):
+            return self._opaque_selected_choices(target, stored)
+        label_fn = self._relation_label_fn(name, rel_name)
+        return [await self._current_choice(name, rel_name, k, label_fn) for k in keys]
 
     async def _exceeds_preload_threshold(
         self, target: Any, row_counts: dict[Any, int | None]
@@ -377,14 +403,16 @@ class RelationViewMixin(FormDataMixin):
         create_include = self.form_include
         if create_include and self.form_create_exclude:
             create_include = [f for f in create_include if f not in self.form_create_exclude]
+        readonly = self._readonly_fields(request)
         relation_widgets = await self._build_relation_widgets(
-            field_names=create_include or [], request=request
+            field_names=create_include or [], request=request, readonly=readonly
         )
         form = PydanticForm(
             self.model,
             widgets=relation_widgets,
             include=create_include,
-            exclude=self.form_create_exclude,
+            exclude=self._form_exclude(self.form_create_exclude, readonly),
+            readonly=readonly,
             fieldsets=getattr(self.options, "fieldsets", None) or None,
             form_layout=getattr(self.options, "form_layout", None),
             form_fields=getattr(self.options, "form_fields", None) or None,
@@ -410,7 +438,7 @@ class RelationViewMixin(FormDataMixin):
 
         try:
             # Auto-now fields are stamped by the model/database, never the form.
-            create_data = instance.model_dump(exclude=set(form.auto_now_field_names))
+            create_data = instance.model_dump(exclude=set(form.auto_now_field_names | readonly))
             create_data.update(file_uploads)
             new_item = await self.adapter.create(data=create_data)
         except IntegrityError as exc:
@@ -506,10 +534,12 @@ class RelationViewMixin(FormDataMixin):
         create_include = self.form_include
         if create_include and self.form_create_exclude:
             create_include = [f for f in create_include if f not in self.form_create_exclude]
+        readonly = self._readonly_fields(request)
         form = PydanticForm(
             self.model,
             include=create_include,
-            exclude=self.form_create_exclude,
+            exclude=self._form_exclude(self.form_create_exclude, readonly),
+            readonly=readonly,
             initial=values or {},
             fieldsets=getattr(self.options, "fieldsets", None) or None,
             form_layout=getattr(self.options, "form_layout", None),

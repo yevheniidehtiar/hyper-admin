@@ -26,6 +26,8 @@ class InlineModelSpec:
         relationship_name: The ORM relationship attribute name on the parent
             model used for ``get_related`` lookups. Defaults to the
             lowercased model class name when empty.
+        readonly_fields: Fields of each row shown as text that no request can
+            change. A new row gets the model's default.
     """
 
     model: Any
@@ -35,6 +37,7 @@ class InlineModelSpec:
     extra: int = 1
     title: str = ""
     relationship_name: str = ""
+    readonly_fields: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.title:

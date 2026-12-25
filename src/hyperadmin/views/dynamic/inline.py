@@ -44,6 +44,14 @@ class InlineViewMixin(ConcurrencyViewMixin):
         except InlineRowNotOwnedError as exc:
             raise HTTPException(status_code=404, detail="Inline row not found") from exc
 
+    async def _load_inline_readonly(self, formset: InlineFormset, parent_pk: Any) -> None:
+        """Give ``formset`` the stored children, which its read-only fields come from."""
+        if not formset.spec.readonly_fields:
+            return
+        related = await self.adapter.get_related(pk=parent_pk, field=formset.spec.relationship_name)
+        child_pk = self.adapter.for_model(formset.spec.model).pk
+        formset.stored = {child_pk.value_of(c): dump_instance(c) for c in related or []}
+
     async def _keep_stored_inline_secrets(
         self, formset: InlineFormset, rows: list[dict[str, Any]], parent_pk: Any
     ) -> None:
@@ -54,7 +62,11 @@ class InlineViewMixin(ConcurrencyViewMixin):
         keeps it). Rows that are not children of ``parent_pk`` are left as
         submitted; the ownership check rejects them before any write.
         """
-        sensitive = [f for f in formset.display_fields if f in formset.sensitive_fields]
+        # Read-only fields are never written, so only editable secrets need keeping.
+        readonly = formset.spec.readonly_fields
+        sensitive = [
+            f for f in formset.display_fields if f in formset.sensitive_fields and f not in readonly
+        ]
         existing_rows = [r for r in rows if r.get("_pk") is not None and not r.get("_delete")]
         if not sensitive or not existing_rows:
             return
@@ -206,6 +218,9 @@ class InlineViewMixin(ConcurrencyViewMixin):
         item = await self._get_or_404(pk)
         await self._check_object_permission(request, item, "change")
 
+        if not cancel and field in self._readonly_fields(request, item):
+            raise HTTPException(status_code=403, detail="Field not editable")
+
         if cancel:
             context = {
                 "request": request,
@@ -252,6 +267,8 @@ class InlineViewMixin(ConcurrencyViewMixin):
 
         item = await self._get_or_404(pk)
         await self._check_object_permission(request, item, "change")
+        if field in self._readonly_fields(request, item):
+            raise HTTPException(status_code=403, detail="Field not editable")
 
         form_data = await request.form()
         raw_value: Any = form_data.get(field)

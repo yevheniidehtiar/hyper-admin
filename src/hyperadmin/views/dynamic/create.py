@@ -45,15 +45,20 @@ class CreateViewMixin(RelationViewMixin, InlineViewMixin):
         create_include = self.form_include
         if create_include and self.form_create_exclude:
             create_include = [f for f in create_include if f not in self.form_create_exclude]
+        readonly = self._readonly_fields(request)
         relation_widgets = await self._build_relation_widgets(
-            request=request, field_names=create_include or [], selected_values=values
+            request=request,
+            field_names=create_include or [],
+            selected_values=values,
+            readonly=readonly,
         )
         form = PydanticForm(
             self.model,
             widgets=relation_widgets,
             include=create_include,
-            exclude=self.form_create_exclude,
-            initial=values or {},
+            exclude=self._form_exclude(self.form_create_exclude, readonly),
+            readonly=readonly,
+            initial={k: v for k, v in (values or {}).items() if k not in readonly},
             fieldsets=getattr(self.options, "fieldsets", None) or None,
             form_layout=getattr(self.options, "form_layout", None),
             form_fields=getattr(self.options, "form_fields", None) or None,
@@ -101,15 +106,18 @@ class CreateViewMixin(RelationViewMixin, InlineViewMixin):
         create_include = self.form_include
         if create_include and self.form_create_exclude:
             create_include = [f for f in create_include if f not in self.form_create_exclude]
+        readonly = self._readonly_fields(request)
         relation_widgets = await self._build_relation_widgets(
             request=request,
             field_names=create_include or [],
+            readonly=readonly,
         )
         form = PydanticForm(
             self.model,
             widgets=relation_widgets,
             include=create_include,
-            exclude=self.form_create_exclude,
+            exclude=self._form_exclude(self.form_create_exclude, readonly),
+            readonly=readonly,
             fieldsets=getattr(self.options, "fieldsets", None) or None,
             form_layout=getattr(self.options, "form_layout", None),
             form_fields=getattr(self.options, "form_fields", None) or None,
@@ -153,7 +161,9 @@ class CreateViewMixin(RelationViewMixin, InlineViewMixin):
         await self._authorize_inline_rows(request, inline_valid_data, parent_pk=None)
 
         # References must point at rows the target admin's get_queryset exposes.
-        hidden_refs = await self._hidden_reference_errors(instance.model_dump())
+        hidden_refs = await self._hidden_reference_errors(
+            instance.model_dump(exclude=set(readonly))
+        )
         if hidden_refs:
             return await self.create_form_view(
                 request, values=data, errors=hidden_refs, status_code=422
@@ -161,7 +171,8 @@ class CreateViewMixin(RelationViewMixin, InlineViewMixin):
 
         try:
             # Auto-now fields are stamped by the model/database, never the form.
-            create_data = instance.model_dump(exclude=set(form.auto_now_field_names))
+            # Read-only fields are left out so the model's own defaults apply.
+            create_data = instance.model_dump(exclude=set(form.auto_now_field_names | readonly))
             create_data.update(file_uploads)
             self._fire_hook("on_before_create", data=create_data)
             new_item = await self.adapter.create(data=create_data)

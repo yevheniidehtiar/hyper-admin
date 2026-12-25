@@ -7,7 +7,13 @@ from hyperadmin.core.options import AdminOptions
 
 #: ``AdminOptions`` list fields a ``ModelAdmin`` subclass may also declare as
 #: plain class attributes.
-_CLASS_LEVEL_LIST_OPTIONS = ("list_display", "search_fields", "list_filter", "list_editable")
+_CLASS_LEVEL_LIST_OPTIONS = (
+    "list_display",
+    "search_fields",
+    "list_filter",
+    "list_editable",
+    "readonly_fields",
+)
 
 
 class SiteRegistry:
@@ -87,6 +93,13 @@ class SiteRegistry:
         }
         if class_level:
             options = options.model_copy(update=class_level)
+
+        conflicting = sorted(set(options.list_editable) & set(options.readonly_fields))
+        if conflicting:
+            raise ValueError(
+                f"{model.__name__}: fields cannot be both read-only and list_editable: "
+                f"{', '.join(conflicting)}"
+            )
 
         with self._lock:
             if model in self._registry:

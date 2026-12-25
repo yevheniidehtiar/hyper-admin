@@ -155,6 +155,26 @@ class ModelAdmin:
         """
         return {}
 
+    def get_readonly_fields(
+        self,
+        request: "Request",  # noqa: ARG002
+        instance: Any = None,  # noqa: ARG002
+    ) -> "Sequence[str]":
+        """Return fields that are read-only for this request and record.
+
+        They add to ``AdminOptions.readonly_fields``, so an override cannot unlock a
+        field declared there. ``instance`` is the stored record, or ``None`` on a
+        create form.
+
+        Example::
+
+            def get_readonly_fields(self, request, instance=None):
+                if instance is not None and instance.status == "sent":
+                    return ["customer_id", "total", "status"]
+                return []
+        """
+        return ()
+
     @classmethod
     def get_verbose_name(cls, model: Any) -> VerboseNameType:
         """Return the singular verbose name, lazily evaluated.

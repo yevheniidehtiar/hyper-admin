@@ -112,6 +112,7 @@ E2E tests use Playwright's accessibility-first locators. Query priority (highest
 | Form (create/update) | `model-form` |
 | Sticky form actions bar (create/update) | `form-actions` |
 | Field error list | `{field_name}-errors` |
+| Read-only form field / inline cell | `{field_name}-readonly` / `{prefix}-{index}-{field_name}-readonly` |
 | Form error summary (lists invalid fields) | `error-summary` |
 | Detail fields container | `detail-fields` |
 | Report filter sidebar / its form / Apply button | `report-filters` / `report-filter-form` / `report-filter-apply` |

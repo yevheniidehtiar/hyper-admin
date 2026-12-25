@@ -79,9 +79,11 @@ class FormDataMixin(FileViewMixin):
         Keys that are not form fields are dropped: a hidden field (an auto-now
         timestamp, a field outside ``form_include``) is never user-writable.
         """
-        allowed = {field.name for field in form.fields}
+        allowed = {field.name for field in form.fields if not field.readonly}
         data: dict[str, Any] = {k: v for k, v in dict(form_data).items() if k in allowed}
         for field in form.fields:
+            if field.readonly:
+                continue
             is_multi = isinstance(field.widget, (MultiSelectWidget, RelationMultiSelectWidget))
             is_checkbox = isinstance(field.widget, CheckboxInput)
             is_file = isinstance(field.widget, FileInputWidget)
