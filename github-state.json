@@ -1,6 +1,6 @@
 {
   "repo": "yevheniidehtiar/hyper-admin",
-  "last_sync": "2026-12-25T02:05:47.854Z",
+  "last_sync": "2026-12-25T02:11:13.143Z",
   "entities": {
     "dqmi_70iAUbv": {
       "local_hash": "sha256:0c241e5668b04857314c6bf866015a7d5715e683844b27f32c24f0fe99ce1743",
@@ -4418,6 +4418,30 @@
       "local_hash": "sha256:31ce0b4d9f8fe4aee1400b57608f538ce357be6714f83b4b1d8a0e2f3fa3060c",
       "remote_hash": "sha256:31ce0b4d9f8fe4aee1400b57608f538ce357be6714f83b4b1d8a0e2f3fa3060c",
       "synced_at": "2026-12-25T02:05:47.845Z"
+    },
+    "ep-launch-01": {
+      "github_issue_number": 1215,
+      "local_hash": "sha256:02e5e8059fb67b2fdf9590149ec145081ff91f2f690b9c5ad8068df4dbc5522c",
+      "remote_hash": "sha256:02e5e8059fb67b2fdf9590149ec145081ff91f2f690b9c5ad8068df4dbc5522c",
+      "synced_at": "2026-12-25T02:11:11.401Z"
+    },
+    "st-launch-03": {
+      "github_issue_number": 1216,
+      "local_hash": "sha256:fc85c34a0caf07c251cc114d68bd63c553429ca91a014740ae4c22a8061f7316",
+      "remote_hash": "sha256:fc85c34a0caf07c251cc114d68bd63c553429ca91a014740ae4c22a8061f7316",
+      "synced_at": "2026-12-25T02:11:11.915Z"
+    },
+    "st-launch-01": {
+      "github_issue_number": 1217,
+      "local_hash": "sha256:2a2bd0e5bda6d7000b792490a30d671189fb794bee694b4e36438d4b374d9ad3",
+      "remote_hash": "sha256:2a2bd0e5bda6d7000b792490a30d671189fb794bee694b4e36438d4b374d9ad3",
+      "synced_at": "2026-12-25T02:11:12.507Z"
+    },
+    "st-launch-02": {
+      "github_issue_number": 1218,
+      "local_hash": "sha256:33b23976abaf7925bcb9624b109dc6485b9c80d4ab2dc10845e1a4b082549817",
+      "remote_hash": "sha256:33b23976abaf7925bcb9624b109dc6485b9c80d4ab2dc10845e1a4b082549817",
+      "synced_at": "2026-12-25T02:11:13.134Z"
     }
   }
 }
