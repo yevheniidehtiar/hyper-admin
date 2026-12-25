@@ -31,7 +31,7 @@ Django's side of each comparison follows
 
 | Django `ModelAdmin` option | HyperAdmin | Notes |
 |---|---|---|
-| `list_display` | `list_display` | Class attribute, or `AdminOptions(list_display=[...])`. Names of model fields, relationships and properties. Inferred when unset |
+| `list_display` | `list_display` | Class attribute, or `AdminOptions(list_display=[...])`. Names of model fields, relationships, properties and `@column` methods of the `ModelAdmin`. Inferred when unset |
 | `search_fields` | `search_fields` | Inferred when unset; `[]` turns search off |
 | `list_filter` | `list_filter` | Field names, or filter objects from `hyperadmin.filters` (`DateRangeFilter`, `MultiChoiceFilter`, `MultiFKFilter`, `BooleanFilter`) |
 | `SimpleListFilter` subclass | `FilterDef` subclass | `from hyperadmin.filters import FilterDef` |
@@ -306,6 +306,38 @@ What changed:
 - `get_queryset` returns a dict of equality filters instead of a queryset. Without
   authentication there is no `request.state.user`.
 
+#### Computed columns
+
+A Django `list_display` method becomes a `ModelAdmin` method marked with `@column`. It gets the
+row's model instance; with `expression=` it also gets that SQL value, read with one query per page,
+and the column sorts by it. `order_by=` sorts a column by a model field instead. A returned `str`
+is escaped; return `markupsafe.Markup` for HTML. The list export writes computed columns too.
+
+```python
+from sqlalchemy import func, select
+
+from hyperadmin.core.columns import column
+
+
+class PostAdmin(ModelAdmin):
+    list_display = ["title", "comment_count"]
+
+    @column(
+        label="Comments",
+        expression=select(func.count(Comment.id))
+        .where(Comment.post_id == Post.id)
+        .correlate(Post)
+        .scalar_subquery(),
+    )
+    def comment_count(self, obj: Post, value: int) -> int:
+        return value
+```
+
+A method that reads a relation needs it loaded (`list_select_related`). The expression is not
+narrowed by `get_queryset`, so a subquery over a tenant-scoped table needs its own tenant
+condition. Expression columns need a single-column primary key and the built-in SQLModel or
+SQLAlchemy adapter.
+
 #### Actions
 
 A Django action receives a queryset once. A HyperAdmin bulk action is an `async` method that is
@@ -430,7 +462,6 @@ HyperAdmin does not have these Django admin features today. Check the
 |---|---|
 | `save_model`, `delete_model`, `save_formset`, `response_add` and the other per-admin hooks | No per-admin save or delete hook. Plugin [lifecycle hooks](../plugins/hooks.md) observe the create, edit and delete views (not bulk actions or inline edits) but cannot change or veto a save. Rules that must always run belong in the model layer or the database |
 | A queryset in `get_queryset` (joins, `Q` objects, annotations) | Equality filters on the model's own columns only |
-| Computed columns: a `ModelAdmin` method or a callable in `list_display` | `list_display` reads attributes of the model only. A property on the model can be listed; it cannot be sorted on |
 | `ordering`, `list_max_show_all` | No option |
 | `list_per_page` | No per-model option; the global `items_per_page` setting sets the default page size |
 | `date_hierarchy` drill-down | `DateRangeFilter` only |

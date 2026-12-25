@@ -74,6 +74,9 @@ class AdminOptions(BaseModel):
     - ``None`` (default): smart defaults via ``infer_list_display()``.
     - ``[]``: empty — no columns shown (disables feature).
     - ``["id", "name"]``: explicit list used as-is.
+
+    A name may also be a ``ModelAdmin`` method marked with
+    :func:`~hyperadmin.core.columns.column`, a computed column.
     """
     search_fields: list[str] | None = None
     """Field names to include in full-text search.

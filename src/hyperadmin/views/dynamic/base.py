@@ -21,6 +21,7 @@ from hyperadmin.core.adapters import (
     queryset_scope,
 )
 from hyperadmin.core.choices import SelectFieldMeta
+from hyperadmin.core.columns import resolve_columns
 from hyperadmin.core.discovery import build_filter_metadata
 from hyperadmin.core.display import humanize_class_name, pluralize
 from hyperadmin.core.fields import classify_field
@@ -38,6 +39,7 @@ from hyperadmin.core.sensitive import (
     sensitive_overrides_scope,
 )
 from hyperadmin.uploads.storage import is_remote_storage
+from hyperadmin.views.dynamic.cells import cell_value
 from hyperadmin.views.forms import (
     InlineFormset,
 )
@@ -95,6 +97,7 @@ class DynamicModelViewBase:
         self._admin_instance = admin_instance
         self.search_fields = search_fields
         self.field_labels = field_labels or {}
+        self._init_computed_columns(admin_instance)
         self.storage = storage
         self._admin_lookup = admin_lookup
         self._fallback_admins: dict[Any, Any] = {}
@@ -111,6 +114,71 @@ class DynamicModelViewBase:
         )
         self.panels: list[PanelDef] = resolve_panels(panel_source, self.model)
         self._panel_map: dict[str, PanelDef] = {p.slug: p for p in self.panels}
+
+    def _init_computed_columns(self, admin: Any) -> None:
+        """Find the ``@column`` methods among the listed and exported columns.
+
+        Sets their labels and hands the adapter the expressions it sorts by.
+
+        Raises:
+            ValueError: A computed column is in ``list_editable``, ``order_by`` names no
+                non-sensitive model field, or an expression column is declared on a
+                model with a composite primary key.
+        """
+        names = [*self.column_list, *(getattr(self.options, "export_fields", None) or ())]
+        self._computed = resolve_columns(admin, names) if admin is not None else {}
+        editable = self._computed.keys() & set(getattr(self.options, "list_editable", None) or ())
+        if editable:
+            msg = f"Computed columns cannot be in list_editable: {sorted(editable)}"
+            raise ValueError(msg)
+        labels = {
+            name: spec.label for name, (spec, _) in self._computed.items() if spec.label is not None
+        }
+        self.field_labels = {**self.field_labels, **labels}
+        self._expressions = {
+            name: spec.expression
+            for name, (spec, _) in self._computed.items()
+            if spec.expression is not None
+        }
+        if self._expressions and self.pk.composite:
+            msg = f"{self.model.__name__}: @column(expression=) needs no composite primary key"
+            raise ValueError(msg)
+        aliases = {
+            name: spec.order_by
+            for name, (spec, _) in self._computed.items()
+            if spec.order_by is not None
+        }
+        if aliases:
+            fields = schema_for(self.model).model_fields.keys() - self._sensitive_fields
+            unknown = sorted(set(aliases.values()) - fields)
+            if unknown:
+                msg = f"@column(order_by=) names no sortable field of {self.model.__name__}: {unknown}"
+                raise ValueError(msg)
+        if self._expressions or aliases:
+            self.adapter.sort_expressions = {
+                **self._expressions,
+                **{name: getattr(self.model, field) for name, field in aliases.items()},
+            }
+
+    async def _expression_values(self, items: list[Any]) -> dict[Any, dict[str, Any]]:
+        """``{pk: {column: value}}`` of the expression columns, one query for all ``items``."""
+        if not self._expressions or not items:
+            return {}
+        return await self.adapter.column_values(
+            [self.pk.value_of(item) for item in items], self._expressions
+        )
+
+    def _column_value(
+        self, item: Any, name: str, file_fields: set[str], values: dict[Any, dict[str, Any]]
+    ) -> Any:
+        """The raw value of one list column, computed columns included."""
+        entry = self._computed.get(name)
+        if entry is None:
+            return cell_value(item, name, file_fields)
+        spec, method = entry
+        if spec.expression is None:
+            return method(item)
+        return method(item, values.get(self.pk.value_of(item), {}).get(name))
 
     def _fire_hook(self, hook: str, **kwargs: Any) -> None:
         """Fire an app-level plugin hook for this view's model (no-op without an admin)."""
@@ -532,9 +600,13 @@ class DynamicModelViewBase:
     def _sortable_fields(self) -> set[str]:
         """Fields ``sort_by`` may target: displayed, real, non-sensitive model fields."""
         model_fields = schema_for(self.model).model_fields
-        return {
-            f for f in self.column_list if f in model_fields and f not in self._sensitive_fields
+        fields = {f for f in self.column_list if f in model_fields and f not in self._computed}
+        computed = {
+            name
+            for name, (spec, _) in self._computed.items()
+            if spec.expression is not None or spec.order_by is not None
         }
+        return (fields | computed) - self._sensitive_fields
 
     def _default_sort_field(self) -> str:
         """The first non-sensitive model field (the pk attribute when there is none)."""

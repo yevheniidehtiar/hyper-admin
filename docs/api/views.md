@@ -107,6 +107,8 @@ that streams a PDF inline.
 
 ::: hyperadmin.core.panels.panel
 
+::: hyperadmin.core.columns.column
+
 ::: hyperadmin.panels.pdf_stream_panel
 
 ## Filters

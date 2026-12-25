@@ -167,6 +167,7 @@ hyperadmin.StaleRecordError.expected_version :: property -> Any
 hyperadmin.adapters.filtering.build_clauses :: def (model: Any, conditions: Sequence[FilterCondition]) -> list[ColumnElement[bool]]
 hyperadmin.adapters.registry.adapter_registry :: instance of AdapterRegistry
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter :: class(BaseAdapter) (model: type[SQLModel], engine: AsyncEngine | None = None, *, session_factory: Callable[[], AbstractAsyncContextManager[AsyncSessionLike]] | None = None) -> None
+hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.column_values :: async def (self, pks: Sequence[Any], expressions: Mapping[str, Any]) -> dict[Any, dict[str, Any]]
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.count_cache :: attr: CountCache | None = None
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.count_cache_ttl :: attr: int = 0
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.count_estimate_threshold :: attr: int | None = None
@@ -193,10 +194,12 @@ hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.pagination_mode :: attr: Pagina
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.pk :: attr: PrimaryKeyInfo
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.save_inline_rows :: async def (self, spec: InlineModelSpec, rows: list[dict[str, Any]], parent_pk: Any) -> None
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.set_queryset_filter :: def (self, filter_fn: QuerysetFilter) -> None
+hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.sort_expressions :: attr: Mapping[str, Any]
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.total_is_estimate :: def (self) -> bool
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.update :: async def (self, pk: Any, data: dict[str, Any], *, expected_version: Any | None = None) -> Any
 hyperadmin.adapters.sqlalchemy.SQLAlchemyAdapter.version_field :: attr: str | None = None
 hyperadmin.adapters.sqlmodel.SQLModelAdapter :: class(BaseAdapter) (model: type[SQLModel], engine: AsyncEngine | None = None, *, session_factory: Callable[[], AbstractAsyncContextManager[AsyncSessionLike]] | None = None) -> None
+hyperadmin.adapters.sqlmodel.SQLModelAdapter.column_values :: async def (self, pks: Sequence[Any], expressions: Mapping[str, Any]) -> dict[Any, dict[str, Any]]
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.count_cache :: attr: CountCache | None = None
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.count_cache_ttl :: attr: int = 0
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.count_estimate_threshold :: attr: int | None = None
@@ -223,6 +226,7 @@ hyperadmin.adapters.sqlmodel.SQLModelAdapter.pagination_mode :: attr: Pagination
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.pk :: attr: PrimaryKeyInfo
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.save_inline_rows :: async def (self, spec: InlineModelSpec, rows: list[dict[str, Any]], parent_pk: Any) -> None
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.set_queryset_filter :: def (self, filter_fn: QuerysetFilter) -> None
+hyperadmin.adapters.sqlmodel.SQLModelAdapter.sort_expressions :: attr: Mapping[str, Any]
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.total_is_estimate :: def (self) -> bool
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.update :: async def (self, pk: Any, data: dict[str, Any], *, expected_version: Any | None = None) -> Any
 hyperadmin.adapters.sqlmodel.SQLModelAdapter.version_field :: attr: str | None = None
@@ -299,6 +303,7 @@ hyperadmin.auth.session.SessionAuthBackend.logout :: async def (self, request: A
 hyperadmin.auth.user_cache.invalidate_user :: def (user_id: Any) -> None
 hyperadmin.core.actions.action :: def (label: str, *, requires_selection: bool | None = None, bulk: bool = False, form: type[BaseModel] | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]
 hyperadmin.core.adapters.BaseAdapter :: class(ABC) (model: Any, engine: Any = None, *, session_factory: SessionFactory | None = None) -> None
+hyperadmin.core.adapters.BaseAdapter.column_values :: async def (self, pks: Sequence[Any], expressions: Mapping[str, Any]) -> dict[Any, dict[str, Any]]
 hyperadmin.core.adapters.BaseAdapter.count_cache :: attr: CountCache | None = None
 hyperadmin.core.adapters.BaseAdapter.count_cache_ttl :: attr: int = 0
 hyperadmin.core.adapters.BaseAdapter.count_estimate_threshold :: attr: int | None = None
@@ -325,11 +330,13 @@ hyperadmin.core.adapters.BaseAdapter.pagination_mode :: attr: PaginationMode = '
 hyperadmin.core.adapters.BaseAdapter.pk :: attr: PrimaryKeyInfo
 hyperadmin.core.adapters.BaseAdapter.save_inline_rows :: async def (self, spec: InlineModelSpec, rows: builtins.list[dict[str, Any]], parent_pk: Any) -> None
 hyperadmin.core.adapters.BaseAdapter.set_queryset_filter :: def (self, filter_fn: QuerysetFilter) -> None
+hyperadmin.core.adapters.BaseAdapter.sort_expressions :: attr: Mapping[str, Any]
 hyperadmin.core.adapters.BaseAdapter.total_is_estimate :: def (self) -> bool
 hyperadmin.core.adapters.BaseAdapter.update :: async def (self, pk: Any, data: dict[str, Any], *, expected_version: Any | None = None) -> Any
 hyperadmin.core.adapters.BaseAdapter.version_field :: attr: str | None = None
 hyperadmin.core.adapters.scoped_queryset_filters :: def (model: Any, request: Any = None) -> dict[str, Any]
 hyperadmin.core.app.Admin :: alias of hyperadmin.Admin
+hyperadmin.core.columns.column :: def (*, label: str | None = None, expression: Any = None, order_by: str | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]
 hyperadmin.core.concurrency.ConcurrencyConfigurationError :: alias of hyperadmin.ConcurrencyConfigurationError
 hyperadmin.core.concurrency.StaleRecordError :: alias of hyperadmin.StaleRecordError
 hyperadmin.core.fieldsets.FieldsetSpec :: class (name: str, fields: list[str] = <factory>, collapsed: bool = False, description: str | None = None) -> None

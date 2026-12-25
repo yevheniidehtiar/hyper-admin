@@ -8,6 +8,7 @@ from sqlalchemy.inspection import inspect
 from sqlalchemy.orm import selectinload
 from sqlmodel import SQLModel
 
+from hyperadmin.adapters._columns import read_column_values, sort_clauses
 from hyperadmin.adapters._estimate import estimate_table_rows
 from hyperadmin.adapters._occ import claim_version
 from hyperadmin.adapters._relation_loading import relation_load_options
@@ -153,10 +154,10 @@ class SQLAlchemyAdapter(BaseAdapter):
             count_query = count_query.where(and_(*where_conditions))
 
         if order_by:
-            if order_by.startswith("-"):
-                items_query = items_query.order_by(getattr(self.model, order_by[1:]).desc())
-            else:
-                items_query = items_query.order_by(getattr(self.model, order_by).asc())
+            clauses = sort_clauses(
+                self.model, self.sort_expressions, order_by, pk_attr=self.pk.attr
+            )
+            items_query = items_query.order_by(*clauses)
 
         offset = (page - 1) * page_size
 
@@ -173,14 +174,17 @@ class SQLAlchemyAdapter(BaseAdapter):
                 queryset_filters=queryset_filters,
             )
 
-            if order_by and await matches_first_applies(
+            column_sort = order_by
+            if column_sort and column_sort.lstrip("-") in self.sort_expressions:
+                column_sort = None  # matches-first paging sorts by model columns only
+            if column_sort and await matches_first_applies(
                 session, search=search, total=total_count, composite=self.pk.composite
             ):
                 paginated_items_query = matches_first_page(
                     scoped,
                     self.model,
                     pk_attr=self.pk.attr,
-                    order_by=order_by,
+                    order_by=column_sort,
                     offset=offset,
                     limit=page_size,
                 ).options(*options)
@@ -191,6 +195,15 @@ class SQLAlchemyAdapter(BaseAdapter):
             items = items_result.unique().scalars().all()
 
             return list(items), total_count
+
+    async def column_values(
+        self, pks: Sequence[Any], expressions: Mapping[str, Any]
+    ) -> dict[Any, dict[str, Any]]:
+        """``{pk: {column: value}}`` of ``expressions`` for the rows in ``pks``, in one query."""
+        async with self._session() as session:
+            return await read_column_values(
+                session, self.model, pks, expressions, pk_attr=self.pk.attr
+            )
 
     async def estimate_row_count(self) -> int:
         """Approximate whole-table row count; see :func:`estimate_table_rows`."""

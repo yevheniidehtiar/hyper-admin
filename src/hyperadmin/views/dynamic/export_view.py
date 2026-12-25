@@ -13,15 +13,21 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException, Query, Request
+from markupsafe import Markup
 from starlette.responses import StreamingResponse
 
 from hyperadmin.core.filtering import FilterCondition
 from hyperadmin.exports import ExportWriter, writer_for
 from hyperadmin.views.dynamic.helpers import _request_scoped
-from hyperadmin.views.dynamic.list_view import ListViewMixin, _cell_value
+from hyperadmin.views.dynamic.list_view import ListViewMixin
 
 #: Rows read per query. Small enough to keep memory flat, large enough to keep round trips few.
 EXPORT_BATCH_SIZE = 500
+
+
+def _plain(value: Any) -> Any:
+    """``value`` as a file holds it: a computed column's ``Markup`` loses its tags."""
+    return str(value.striptags()) if isinstance(value, Markup) else value
 
 
 class ExportViewMixin(ListViewMixin):
@@ -104,7 +110,11 @@ class ExportViewMixin(ListViewMixin):
                     if batch is None:
                         break
                     items = await self._exportable(request, batch)
-                    rows = [[_cell_value(item, c, file_fields) for c in columns] for item in items]
+                    values = await self._expression_values(items)
+                    rows = [
+                        [_plain(self._column_value(item, c, file_fields, values)) for c in columns]
+                        for item in items
+                    ]
                 yield writer.write(rows)
         finally:
             await batches.aclose()
