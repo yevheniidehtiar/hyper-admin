@@ -12,6 +12,10 @@ they bumped the minor version.
 
 ### Added
 
+- Read-only form fields: `AdminOptions.readonly_fields`, `InlineModelSpec.readonly_fields` and
+  `ModelAdmin.get_readonly_fields(request, instance)` for rules that depend on the record. The
+  value is shown as text, and the server ignores anything submitted for it. A field cannot be
+  both read-only and `list_editable`.
 - An **Export** menu on the list page downloads the list as it is shown (search, filters, sort,
   `get_queryset` scoping) as CSV, JSON or, with the new `xlsx` extra, XLSX. It needs the new
   `export_<model>` permission, which only superusers hold until it is granted. Rows stream in

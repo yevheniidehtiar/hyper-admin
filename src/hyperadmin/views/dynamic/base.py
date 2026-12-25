@@ -355,6 +355,21 @@ class DynamicModelViewBase:
             "datetime_kind": self.adapter.datetime_kind,
         }
 
+    def _readonly_fields(self, request: Request, instance: Any = None) -> frozenset[str]:
+        """Read-only fields for this request: the option plus the admin's override.
+
+        ``instance`` is the stored record, ``None`` on a create form.
+        """
+        names = set(getattr(self.options, "readonly_fields", None) or ())
+        hook = getattr(self._admin_instance, "get_readonly_fields", None)
+        if hook is not None:
+            names.update(hook(request, instance))
+        return frozenset(names)
+
+    def _form_exclude(self, exclude: list[str], readonly: frozenset[str]) -> list[str]:
+        """``exclude`` plus read-only sensitive fields, which are never rendered."""
+        return [*exclude, *(readonly & self._sensitive_fields)]
+
     def _inline_formset(self, spec: InlineModelSpec, **kwargs: Any) -> InlineFormset:
         """Build a formset that parses submitted child keys with the inline model's own codec."""
         return InlineFormset(spec=spec, pk=self.adapter.for_model(spec.model).pk, **kwargs)

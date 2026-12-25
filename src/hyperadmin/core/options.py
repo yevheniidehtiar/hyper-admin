@@ -123,6 +123,20 @@ class AdminOptions(BaseModel):
     model schema. The primary key (``id``) is never inline-editable, even if
     listed here, and is filtered out at the view layer.
     """
+    readonly_fields: list[str] = Field(default_factory=list)
+    """Fields shown as text on the create and edit forms that no request can change.
+
+    The server drops submitted values for them, on the forms, the related-object popup
+    and the list editor. On create the model's default applies, so a required field
+    without a default cannot be read-only on an admin that allows creating. Sensitive
+    fields stay hidden. For a rule that depends on the record, override
+    :meth:`hyperadmin.core.model.ModelAdmin.get_readonly_fields`.
+
+    Example:
+        ```python
+        AdminOptions(readonly_fields=["order_number", "total"])
+        ```
+    """
     dependent_fields: dict[str, str] = {}
     """Cascading select configuration: maps child field name → parent field name.
 

@@ -1,0 +1,20 @@
+{#- A read-only field: label and value, no input, so nothing is submitted. -#}
+<div class="ha-form-group" data-testid="{{ field.name }}-readonly">
+    <span class="ha-label">{{- field.label -}}</span>
+    <div class="ha-field-value">
+        {%- set labels = widget.selected_labels(field) -%}
+        {%- if labels -%}
+            {{- labels|join(', ') -}}
+        {%- elif field.value is none or field.value == '' -%}
+            <span class="ha-text-muted">&mdash;</span>
+        {%- else -%}
+            {{- field.value|ha_display -}}
+        {%- endif -%}
+    </div>
+    {%- if field.help_text -%}<p class="ha-help-text">{{- field.help_text -}}</p>{%- endif -%}
+    {%- if field.errors -%}
+        <ul class="ha-field-errors" aria-live="polite" data-testid="{{ field.name }}-errors">
+            {%- for e in field.errors -%}<li>{{- e -}}</li>{%- endfor -%}
+        </ul>
+    {%- endif -%}
+</div>

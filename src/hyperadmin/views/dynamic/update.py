@@ -80,14 +80,19 @@ class UpdateViewMixin(RelationViewMixin, InlineViewMixin):
         if values:
             values = self._without_sensitive(values)
 
+        readonly = self._readonly_fields(request, item)
         relation_widgets = await self._build_relation_widgets(
-            request=request, field_names=self.form_include or [], selected_values=initial_values
+            request=request,
+            field_names=self.form_include or [],
+            selected_values=initial_values,
+            readonly=readonly,
         )
         form = PydanticForm(
             self.model,
             widgets=relation_widgets,
             include=self.form_include,
-            exclude=self._opaque_sensitive_fields or None,
+            exclude=self._form_exclude(self._opaque_sensitive_fields, readonly),
+            readonly=readonly,
             initial=initial_values,
             fieldsets=getattr(self.options, "fieldsets", None) or None,
             form_layout=getattr(self.options, "form_layout", None),
@@ -154,6 +159,30 @@ class UpdateViewMixin(RelationViewMixin, InlineViewMixin):
         )
         self._fire_hook("on_after_update", instance=updated)
 
+    async def _validate_update_inlines(
+        self, form_data: Any, pk: Any
+    ) -> tuple[list[InlineFormset], list[tuple[InlineFormset, list[dict]]], bool]:
+        """Validate each inline formset of the edit form against its stored children.
+
+        Returns the formsets, the (formset, valid rows) pairs to persist, and
+        whether any row failed validation.
+        """
+        inline_formsets: list[InlineFormset] = []
+        inline_valid_data: list[tuple[InlineFormset, list[dict]]] = []
+        has_inline_errors = False
+        for spec in getattr(self.options, "inlines", []):
+            formset = self._inline_formset(spec)
+            await self._load_inline_readonly(formset, pk)
+            rows_data = formset.extract_submitted_data(form_data)
+            await self._keep_stored_inline_secrets(formset, rows_data, pk)
+            valid_rows, row_errors = formset.validate_rows(rows_data, parent_pk=pk)
+            if row_errors:
+                has_inline_errors = True
+                formset.rebuild_from_submitted(form_data)
+            inline_formsets.append(formset)
+            inline_valid_data.append((formset, valid_rows))
+        return inline_formsets, inline_valid_data, has_inline_errors
+
     @_request_scoped
     async def update_view(self, request: Request, item_id: Any) -> Response:
         """Handles form submission for updating an item."""
@@ -164,17 +193,23 @@ class UpdateViewMixin(RelationViewMixin, InlineViewMixin):
         form_data = await request.form()
         expected_version = self._expected_version(form_data)
 
+        readonly = self._readonly_fields(request, existing)
+        stored = self._stored_values(existing)
         relation_widgets = await self._build_relation_widgets(
             request=request,
             field_names=self.form_include or [],
+            # A read-only relation is labelled from its stored key.
+            selected_values=stored if readonly else None,
+            readonly=readonly,
         )
         form = PydanticForm(
             self.model,
             widgets=relation_widgets,
             include=self.form_include,
-            exclude=self._opaque_sensitive_fields or None,
+            exclude=self._form_exclude(self._opaque_sensitive_fields, readonly),
+            readonly=readonly,
             # The stored values let an untouched datetime keep its exact value.
-            initial=self._without_sensitive(self._stored_values(existing)),
+            initial=self._without_sensitive(stored),
             fieldsets=getattr(self.options, "fieldsets", None) or None,
             form_layout=getattr(self.options, "form_layout", None),
             form_fields=getattr(self.options, "form_fields", None) or None,
@@ -187,24 +222,17 @@ class UpdateViewMixin(RelationViewMixin, InlineViewMixin):
         # The pk is not an input on the edit form: a natural key must still
         # validate, so it is seeded from the stored row (and dropped again below).
         data.setdefault(self.pk.attr, self.pk.value_of(existing))
+        # Read-only fields validate with their stored value (and are never written).
+        # Files are not inputs of the model schema, so there is nothing to seed.
+        files = self._get_file_fields() if readonly else set()
+        data.update({k: stored[k] for k in readonly - files if k in stored})
 
         form.bind(data)
         instance, errs = form.validate(data)
 
-        # Build inline formsets and extract/validate their data
-        inline_formsets: list[InlineFormset] = []
-        inline_valid_data: list[tuple[InlineFormset, list[dict]]] = []
-        has_inline_errors = False
-        for spec in getattr(self.options, "inlines", []):
-            formset = self._inline_formset(spec)
-            rows_data = formset.extract_submitted_data(form_data)
-            await self._keep_stored_inline_secrets(formset, rows_data, pk)
-            valid_rows, row_errors = formset.validate_rows(rows_data, parent_pk=pk)
-            if row_errors:
-                has_inline_errors = True
-                formset.rebuild_from_submitted(form_data)
-            inline_formsets.append(formset)
-            inline_valid_data.append((formset, valid_rows))
+        inline_formsets, inline_valid_data, has_inline_errors = await self._validate_update_inlines(
+            form_data, pk
+        )
 
         if errs or has_inline_errors:
             self._fire_validation_error(form)
@@ -236,7 +264,9 @@ class UpdateViewMixin(RelationViewMixin, InlineViewMixin):
         await self._authorize_inline_rows(request, inline_valid_data, parent_pk=pk)
 
         # References must point at rows the target admin's get_queryset exposes.
-        hidden_refs = await self._hidden_reference_errors(instance.model_dump(exclude_none=True))
+        hidden_refs = await self._hidden_reference_errors(
+            instance.model_dump(exclude_none=True, exclude=set(readonly))
+        )
         if hidden_refs:
             return await self.update_form_view(
                 request,
@@ -251,7 +281,9 @@ class UpdateViewMixin(RelationViewMixin, InlineViewMixin):
         # (a fresh uuid4) that validation filled in. Auto-now fields are not
         # rendered; validation re-ran their default factory, so writing them
         # would overwrite the stored timestamp on every edit.
-        update_data = instance.model_dump(exclude_none=True, exclude=set(form.auto_now_field_names))
+        update_data = instance.model_dump(
+            exclude_none=True, exclude=set(form.auto_now_field_names | readonly)
+        )
         update_data.pop(self.pk.attr, None)
         update_data.update(file_uploads)
         try:

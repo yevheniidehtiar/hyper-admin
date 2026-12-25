@@ -338,7 +338,7 @@ hyperadmin.core.fieldsets.FieldsetSpec.description :: field: str | None = None
 hyperadmin.core.fieldsets.FieldsetSpec.fields :: field: list[str] = list()
 hyperadmin.core.fieldsets.FieldsetSpec.name :: field: str
 hyperadmin.core.filtering.normalize_filters :: def (filters: Mapping[str, Any] | Sequence[FilterCondition] | None) -> list[FilterCondition]
-hyperadmin.core.inlines.InlineModelSpec :: class (model: Any, fk_field: str, fields: list[str] = <factory>, max_num: int = 0, extra: int = 1, title: str = '', relationship_name: str = '') -> None
+hyperadmin.core.inlines.InlineModelSpec :: class (model: Any, fk_field: str, fields: list[str] = <factory>, max_num: int = 0, extra: int = 1, title: str = '', relationship_name: str = '', readonly_fields: list[str] = <factory>) -> None
 hyperadmin.core.inlines.InlineModelSpec.extra :: field: int = 1
 hyperadmin.core.inlines.InlineModelSpec.fields :: field: list[str] = list()
 hyperadmin.core.inlines.InlineModelSpec.fk_field :: field: str
@@ -346,12 +346,14 @@ hyperadmin.core.inlines.InlineModelSpec.get_display_fields :: def (self, *, pk_a
 hyperadmin.core.inlines.InlineModelSpec.max_num :: field: int = 0
 hyperadmin.core.inlines.InlineModelSpec.model :: field: Any
 hyperadmin.core.inlines.InlineModelSpec.model_name :: property -> str
+hyperadmin.core.inlines.InlineModelSpec.readonly_fields :: field: list[str] = list()
 hyperadmin.core.inlines.InlineModelSpec.relationship_name :: field: str = ''
 hyperadmin.core.inlines.InlineModelSpec.title :: field: str = ''
 hyperadmin.core.inlines.InlineModelSpec.verbose_name :: property -> str
 hyperadmin.core.model.ModelAdmin :: class (model: Any) -> None
 hyperadmin.core.model.ModelAdmin.adapter_class :: attr: type[BaseAdapter]
 hyperadmin.core.model.ModelAdmin.get_queryset :: def (self, request: Request | None = None) -> dict[str, Any]
+hyperadmin.core.model.ModelAdmin.get_readonly_fields :: def (self, request: Request, instance: Any = None) -> Sequence[str]
 hyperadmin.core.model.ModelAdmin.get_verbose_name :: classmethod (cls, model: Any) -> str | babel.support.LazyProxy
 hyperadmin.core.model.ModelAdmin.get_verbose_name_plural :: classmethod (cls, model: Any) -> str | babel.support.LazyProxy
 hyperadmin.core.model.ModelAdmin.icon :: attr: str = ''
@@ -391,6 +393,7 @@ hyperadmin.core.options.AdminOptions.pagination_mode :: field: Literal['offset',
 hyperadmin.core.options.AdminOptions.palette_search :: field: bool = False
 hyperadmin.core.options.AdminOptions.panels :: field: list[PanelDef] | None = None
 hyperadmin.core.options.AdminOptions.preload_threshold :: field: int | None = 500
+hyperadmin.core.options.AdminOptions.readonly_fields :: field: list[str] = list()
 hyperadmin.core.options.AdminOptions.realtime_notifications :: field: bool | None = None
 hyperadmin.core.options.AdminOptions.relation_display :: field: dict[str, str | Callable[[Any], str]] | None = None
 hyperadmin.core.options.AdminOptions.relation_filters :: field: dict[str, RelationDependency] | None = None
@@ -619,7 +622,7 @@ hyperadmin.views.forms.HtmxWidget.input_type :: attr: ClassVar[str] = 'text'
 hyperadmin.views.forms.HtmxWidget.render :: def (self, templates: Jinja2Templates, form_field: FormField, request: Request) -> Markup
 hyperadmin.views.forms.HtmxWidget.static_list :: field: tuple[str, ...] = ()
 hyperadmin.views.forms.HtmxWidget.template_path :: field: str
-hyperadmin.views.forms.PydanticForm :: class (model: type[BaseModel], *, widgets: dict[str, HtmxWidget] | None = None, include: list[str] | None = None, exclude: list[str] | None = None, initial: dict[str, Any] | None = None, choices_base_url: str = '', fieldsets: list[FieldsetSpec] | None = None, form_layout: FormLayout | None = None, form_fields: list[str] | None = None, pk_attr: str = 'id', pk_editable: bool = False, timezone: tzinfo = datetime.timezone.utc, datetime_kind: Callable[[str], DateTimeKind | None] | None = None) -> None
+hyperadmin.views.forms.PydanticForm :: class (model: type[BaseModel], *, widgets: dict[str, HtmxWidget] | None = None, include: list[str] | None = None, exclude: list[str] | None = None, initial: dict[str, Any] | None = None, choices_base_url: str = '', fieldsets: list[FieldsetSpec] | None = None, form_layout: FormLayout | None = None, form_fields: list[str] | None = None, pk_attr: str = 'id', pk_editable: bool = False, timezone: tzinfo = datetime.timezone.utc, datetime_kind: Callable[[str], DateTimeKind | None] | None = None, readonly: Collection[str] = ()) -> None
 hyperadmin.views.forms.PydanticForm.auto_now_field_names :: property -> frozenset[str]
 hyperadmin.views.forms.PydanticForm.bind :: def (self, data: dict[str, Any]) -> None
 hyperadmin.views.forms.PydanticForm.fields :: property -> list[FormField]
