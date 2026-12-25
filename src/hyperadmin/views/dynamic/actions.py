@@ -51,7 +51,10 @@ class ActionViewMixin(DynamicModelViewBase):
 
         if isinstance(result, Response):
             return result
+        return self._redirect_to_list(request)
 
+    def _redirect_to_list(self, request: Request) -> Response:
+        """Send the browser back to the model list after an action."""
         redirect_url = admin_url_for(request, f"{self._model_name_lower}-list")
         if "hx-request" in request.headers:
             return Response(status_code=200, headers={"HX-Redirect": str(redirect_url)})
@@ -127,6 +130,38 @@ class ActionViewMixin(DynamicModelViewBase):
             else:
                 outcomes.append(BulkRowResult(id=item_id, status="ok", detail=None))
         return outcomes
+
+    async def _execute_collective(
+        self,
+        request: Request,
+        action_def: ActionDef,
+        ids: list[Any],
+        params: Any | None,
+    ) -> Response:
+        """Call a collective handler once with the selected rows the user may act on.
+
+        Rows that are gone, outside the queryset scope or refused by the object
+        checker are left out; when that leaves nothing of a selection, the answer
+        is 404. A database error propagates, so no partial result is produced.
+        """
+        permission_codename = f"action_{action_def.name}"
+        permitted: list[Any] = []
+        for item_id in dict.fromkeys(ids):
+            item = await self.adapter.get(pk=item_id)
+            if item is None:
+                continue
+            try:
+                await self._check_object_permission(request, item, permission_codename)
+            except HTTPException:
+                continue
+            permitted.append(item_id)
+        if ids and not permitted:
+            raise HTTPException(status_code=404, detail="None of the selected rows is available")
+
+        result = await action_def.handler(self._admin_instance, request, permitted, params=params)
+        if isinstance(result, Response):
+            return result
+        return self._redirect_to_list(request)
 
     def _render_bulk_result(
         self,
@@ -211,7 +246,8 @@ class ActionViewMixin(DynamicModelViewBase):
         - When the action declares a Pydantic ``form``, this endpoint renders the
           parameter-collection form with the selected ids preserved.
         - Otherwise it executes the handler per row and renders the per-row
-          result page.
+          result page. A ``collective`` action is called once and returns its
+          own response.
         """
         action_def = self._resolve_bulk_action(action_name)
         await self._check_permission(request, f"action_{action_name}")
@@ -224,6 +260,9 @@ class ActionViewMixin(DynamicModelViewBase):
 
         if action_def.form is not None:
             return self._render_bulk_form(request, action_def, ids)
+
+        if action_def.collective:
+            return await self._execute_collective(request, action_def, ids, params=None)
 
         outcomes = await self._execute_bulk(request, action_def, ids, params=None)
         return self._render_bulk_result(request, action_def, outcomes)
@@ -259,6 +298,9 @@ class ActionViewMixin(DynamicModelViewBase):
                 field = str(loc[0])
                 errors.setdefault(field, []).append(translate_error(err))
             return self._render_bulk_form(request, action_def, ids, errors=errors)
+
+        if action_def.collective:
+            return await self._execute_collective(request, action_def, ids, params=params)
 
         outcomes = await self._execute_bulk(request, action_def, ids, params=params)
         return self._render_bulk_result(request, action_def, outcomes)

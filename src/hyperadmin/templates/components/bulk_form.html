@@ -23,7 +23,7 @@
     {%- set title -%}{% trans label=action.label, count=ids|length %}{{ label }} {{ count }} rows{% endtrans %}{%- endset -%}
 {%- endif -%}
 <form method="post" action="{{ confirm_url }}" data-testid="bulk-form"
-      hx-post="{{ confirm_url }}" hx-target="#bulk-result-region" hx-swap="innerHTML"
+      {%- if not action.collective %} hx-post="{{ confirm_url }}" hx-target="#bulk-result-region" hx-swap="innerHTML"{% endif %}
       class="ha-bulk-form" aria-labelledby="bulk-form-title">
   {{ csrf_input() if csrf_input is defined }}
   <h2 class="ha-bulk-form__title" id="bulk-form-title">{{ title }}</h2>
