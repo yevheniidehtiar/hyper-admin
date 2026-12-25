@@ -2186,7 +2186,7 @@ requires-dist = [
     { name = "pytest-mock", marker = "extra == 'dev'", specifier = ">=3.16.0" },
     { name = "pytest-playwright", marker = "extra == 'dev'", specifier = ">=0.9.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8.0" },
-    { name = "python-multipart", specifier = ">=0.0.26" },
+    { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.3" },
     { name = "pyzmq", marker = "extra == 'dev'", specifier = ">=27.2.0" },
     { name = "redis", marker = "extra == 'redis'", specifier = ">=5.0.1" },
