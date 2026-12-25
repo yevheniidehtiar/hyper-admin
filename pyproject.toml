@@ -37,7 +37,7 @@ dependencies = [
   "pydantic>=2.12; python_version >= '3.14'",  # 2.12.0 is the first release whose pydantic-core ships CPython 3.14 wheels
   "pydantic-settings>=2.14.2",  # HyperAdminSettings (core/settings.py); >=2.14.2 fixes GHSA-4xgf-cpjx-pc3j
   "jinja2>=3.1.6",
-  "python-multipart>=0.0.26",  # form and file-upload parsing for admin POST views
+  "python-multipart>=0.0.31",  # form and file-upload parsing for admin POST views
   # >=2.0.46: aiosqlite>=0.22 no longer runs its worker as a daemon thread; older
   # SQLAlchemy cannot stop it, so a pooled connection hangs the process on exit.
   "sqlalchemy>=2.0.46",
@@ -369,19 +369,11 @@ type = "simple"
 
   [tool.poe.tasks.vulnerability-check]
   help = "Check this package's dependencies for vulnerabilities"
-  # GHSA-4xh5-x5gv-qwph is a false positive for this project, as it's a vulnerability in pypy-3.11, and this project uses CPython.
-  # CVE-2026-4539: pygments vulnerability; pygments is a dev-only dep (rich, zensical, pytest) — not a runtime dep of this library. No fix available yet.
-  # CVE-2026-25645: requests vulnerability; requests is a dev-only transitive dep (pip-audit, pytest-base-url). Fix: requests>=2.33.0.
-  # CVE-2026-3219 / CVE-2026-6357: pip vulnerabilities in pip itself (the package manager, not a runtime dep of this library). Tracked upstream; no action required by this project.
-  # PYSEC-2026-196: pip vulnerability in pip itself (the package manager); same rationale as CVE-2026-3219/CVE-2026-6357. Tracked upstream; no action required.
-  # GHSA-6v7p-g79w-8964: msgpack vulnerability; msgpack is a dev-only transitive dep (via pyzmq) — not a runtime dep of this library. Fix: msgpack>=1.2.1 (tracked).
-  # CVE-2026-53538 / CVE-2026-53539 / CVE-2026-53540: python-multipart vulnerabilities; fix in >=0.0.31 tracked in deps bump milestone.
-  # PYSEC-2026-248 / PYSEC-2026-249: starlette vulnerabilities; starlette is a transitive dep of fastapi — fix requires a fastapi bump, tracked separately.
   # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): pillow crash in ImageMath divide/modulo. No fixed release yet (13.0.0 is the latest)
   # and HyperAdmin never calls ImageMath. Remove this ignore as soon as a fixed pillow is published.
   # --skip-editable: don't try to audit this project's own editable install (hyper-admin
   # isn't on PyPI, which otherwise aborts the audit). Third-party deps are still audited.
-  cmd = "pip-audit --skip-editable --format markdown --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln GHSA-4xh5-x5gv-qwph --ignore-vuln CVE-2026-4539 --ignore-vuln CVE-2026-25645 --ignore-vuln CVE-2026-3219 --ignore-vuln CVE-2026-6357 --ignore-vuln PYSEC-2026-196 --ignore-vuln GHSA-6v7p-g79w-8964 --ignore-vuln CVE-2026-53538 --ignore-vuln CVE-2026-53539 --ignore-vuln CVE-2026-53540 --ignore-vuln PYSEC-2026-248 --ignore-vuln PYSEC-2026-249"
+  cmd = "pip-audit --skip-editable --format markdown --ignore-vuln GHSA-rr9w-vmjp-9cg9"
 
   [tool.poe.tasks.license-check]
   help = "Check this package's dependencies for license issues"
