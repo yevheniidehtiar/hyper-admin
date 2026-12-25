@@ -8,10 +8,7 @@ from urllib.parse import urlencode
 
 from fastapi import HTTPException, Query, Request
 from markupsafe import Markup
-from pydantic import BaseModel
-from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import InstanceState
 from starlette.datastructures import QueryParams
 from starlette.responses import RedirectResponse, Response
 
@@ -26,7 +23,6 @@ from hyperadmin.core.filtering import (
 )
 from hyperadmin.core.filters_compat import LegacyFieldFilter, collect_filters
 from hyperadmin.core.schema import schema_for
-from hyperadmin.core.sensitive import effective_sensitive_field_names
 from hyperadmin.filters.base import FilterBinding, FilterDef, FilterRenderContext, clear_href
 from hyperadmin.filters.choice import MultiChoiceFilter
 from hyperadmin.filters.date import CurrentPeriodDefault
@@ -46,51 +42,10 @@ from hyperadmin.views.template_filters import TIMEZONE_GLOBAL, request_tz
 logger = logging.getLogger(__name__)
 
 
-#: Pager keys of a list with no cursor links (offset pages and failed queries).
-def _follow_accessor(item: Any, path: str) -> Any:
-    """Read a ``list_display`` column, following a dotted accessor (``"customer.name"``).
-
-    Each dot reads one attribute of the related row. The list query loads the
-    first relation of the path; a hop the query did not load (``"customer.region.code"``
-    without ``customer.region`` loaded) gives ``None`` instead of a lazy load on a
-    closed session. Returns ``None`` too when a hop is ``None`` or missing, and when a
-    hop past the first names a sensitive field of the related model, so a dotted
-    column can never show ``customer.password_hash``.
-    """
-    value = item
-    for depth, attr in enumerate(path.split(".")):
-        if value is None:
-            return None
-        if depth:
-            if attr in effective_sensitive_field_names(type(value)):
-                return None
-            state = sa_inspect(value, raiseerr=False)
-            if isinstance(state, InstanceState) and attr in state.unloaded:
-                return None
-        value = getattr(value, attr, None)
-    return value
-
-
-def _cell_value(item: Any, field: str, file_fields: set[str]) -> Any:
-    """The raw value of one list column: the display name, a file name or the attribute.
-
-    Shared by the list table and the list export, so both read a column the same way:
-    ``__str__`` is the record's display name, a file column its stored name, and a
-    related row its display name (never its default ``__str__``, which prints secrets).
-    """
-    if field == "__str__":
-        return get_display_name(item)
-    val = _follow_accessor(item, field)
-    if field in file_fields and val is not None:
-        return val.name if hasattr(val, "name") else str(val)
-    if isinstance(val, BaseModel):
-        return get_display_name(val)
-    return val
-
-
 #: The most rows one list page shows (``page_size`` and ``settings.items_per_page``).
 _MAX_PAGE_SIZE = 100
 
+#: Pager keys of a list with no cursor links (offset pages and failed queries).
 _NO_NEIGHBOURS: dict[str, Any] = {
     "cursor": None,
     "has_next": False,
@@ -300,7 +255,11 @@ class ListViewMixin(ExportMenuMixin, SavedViewsMixin):
         return _ListFilters(parsed, explicit, binding, conditions, pushed)
 
     def _list_rows(
-        self, items: list[Any], file_fields: set[str], request: Request | None = None
+        self,
+        items: list[Any],
+        file_fields: set[str],
+        request: Request | None = None,
+        values: dict[Any, dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """``column_list`` cells per item, plus ``_pk``, ``_label`` and ``id`` (custom templates).
 
@@ -315,7 +274,8 @@ class ListViewMixin(ExportMenuMixin, SavedViewsMixin):
                 if field == "__str__":
                     row[field] = get_display_name(item)
                 else:
-                    row[field] = preview_structured(_cell_value(item, field, file_fields))
+                    value = self._column_value(item, field, file_fields, values or {})
+                    row[field] = preview_structured(value)
             row["_pk"] = self.pk.value_of(item)
             # The record's name for row-control labels ("Delete ORD-1042").
             row["_label"] = get_display_name(item, pk_attr=self.pk.attr)
@@ -562,7 +522,8 @@ class ListViewMixin(ExportMenuMixin, SavedViewsMixin):
             }
 
         file_fields = self._get_file_fields()
-        rows = self._list_rows(items, file_fields, request)
+        values = await self._expression_values(items)
+        rows = self._list_rows(items, file_fields, request, values)
 
         # Get filter metadata if list_filter is configured. Skipped when the
         # list query failed: relation filters query the database again, and a
@@ -595,6 +556,7 @@ class ListViewMixin(ExportMenuMixin, SavedViewsMixin):
             **self._verbose_labels(),
             "fields": self.column_list,
             "field_labels": self.field_labels,
+            "unsortable_columns": self._computed.keys() - self._sortable_fields(),
             "items": rows,
             "pagination": pagination,
             "search_query": search,

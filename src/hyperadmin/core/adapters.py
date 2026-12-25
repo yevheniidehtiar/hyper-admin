@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from contextlib import AbstractAsyncContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from hyperadmin.core.primary_key import DEFAULT_PK, InvalidPrimaryKey, PrimaryKeyInfo
@@ -343,6 +344,20 @@ class BaseAdapter(ABC):
     #: control is enforced for this model. Set by the router from
     #: ``AdminOptions.enforce_occ``; ``None`` (the default) keeps last-write-wins.
     version_field: str | None = None
+    #: ``{column: SQL expression}`` of the ``@column(expression=...)`` list columns, set by
+    #: the views. An adapter that supports them sorts ``order_by=<column>`` by the
+    #: expression and implements :meth:`column_values`.
+    sort_expressions: Mapping[str, Any] = MappingProxyType({})
+
+    async def column_values(
+        self, pks: Sequence[Any], expressions: Mapping[str, Any]
+    ) -> dict[Any, dict[str, Any]]:
+        """``{pk: {column: value}}`` of ``expressions`` for the rows in ``pks``.
+
+        Needed only for ``@column(expression=...)`` columns; the SQLModel and
+        SQLAlchemy adapters read every row in one query.
+        """
+        raise NotImplementedError
 
     def __init__(
         self, model: Any, engine: Any = None, *, session_factory: SessionFactory | None = None

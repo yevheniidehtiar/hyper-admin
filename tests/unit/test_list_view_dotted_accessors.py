@@ -127,7 +127,7 @@ def test_follow_accessor_stops_at_a_relation_the_query_did_not_load() -> None:
     """
     from types import SimpleNamespace
 
-    from hyperadmin.views.dynamic.list_view import _follow_accessor
+    from hyperadmin.views.dynamic.cells import _follow_accessor
 
     async def _detached_customer() -> DaCustomer:
         engine = await _seed_engine()

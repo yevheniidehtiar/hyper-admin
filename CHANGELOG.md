@@ -12,6 +12,10 @@ they bumped the minor version.
 
 ### Added
 
+- Computed list columns: mark a `ModelAdmin` method with `@column` (from
+  `hyperadmin.core.columns`) and name it in `list_display`. `expression=` passes it a SQL value,
+  read with one query per page, and makes the column sortable; `order_by=` sorts it by a model
+  field. The list export writes computed columns too.
 - Read-only form fields: `AdminOptions.readonly_fields`, `InlineModelSpec.readonly_fields` and
   `ModelAdmin.get_readonly_fields(request, instance)` for rules that depend on the record. The
   value is shown as text, and the server ignores anything submitted for it. A field cannot be
