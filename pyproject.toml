@@ -377,9 +377,11 @@ type = "simple"
   # GHSA-6v7p-g79w-8964: msgpack vulnerability; msgpack is a dev-only transitive dep (via pyzmq) — not a runtime dep of this library. Fix: msgpack>=1.2.1 (tracked).
   # CVE-2026-53538 / CVE-2026-53539 / CVE-2026-53540: python-multipart vulnerabilities; fix in >=0.0.31 tracked in deps bump milestone.
   # PYSEC-2026-248 / PYSEC-2026-249: starlette vulnerabilities; starlette is a transitive dep of fastapi — fix requires a fastapi bump, tracked separately.
+  # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): pillow crash in ImageMath divide/modulo. No fixed release yet (13.0.0 is the latest)
+  # and HyperAdmin never calls ImageMath. Remove this ignore as soon as a fixed pillow is published.
   # --skip-editable: don't try to audit this project's own editable install (hyper-admin
   # isn't on PyPI, which otherwise aborts the audit). Third-party deps are still audited.
-  cmd = "pip-audit --skip-editable --format markdown --ignore-vuln GHSA-4xh5-x5gv-qwph --ignore-vuln CVE-2026-4539 --ignore-vuln CVE-2026-25645 --ignore-vuln CVE-2026-3219 --ignore-vuln CVE-2026-6357 --ignore-vuln PYSEC-2026-196 --ignore-vuln GHSA-6v7p-g79w-8964 --ignore-vuln CVE-2026-53538 --ignore-vuln CVE-2026-53539 --ignore-vuln CVE-2026-53540 --ignore-vuln PYSEC-2026-248 --ignore-vuln PYSEC-2026-249"
+  cmd = "pip-audit --skip-editable --format markdown --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln GHSA-4xh5-x5gv-qwph --ignore-vuln CVE-2026-4539 --ignore-vuln CVE-2026-25645 --ignore-vuln CVE-2026-3219 --ignore-vuln CVE-2026-6357 --ignore-vuln PYSEC-2026-196 --ignore-vuln GHSA-6v7p-g79w-8964 --ignore-vuln CVE-2026-53538 --ignore-vuln CVE-2026-53539 --ignore-vuln CVE-2026-53540 --ignore-vuln PYSEC-2026-248 --ignore-vuln PYSEC-2026-249"
 
   [tool.poe.tasks.license-check]
   help = "Check this package's dependencies for license issues"
