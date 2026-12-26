@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]  # https://packaging.python.org/en/latest/specifications/pyproject-toml/
 name = "hyper-admin"
-version = "1.0.0"
+version = "1.0.1"
 description = "The Django-admin experience for FastAPI, generated from your Pydantic, SQLModel or SQLAlchemy models."
 readme = "README.md"
 keywords = ["fastapi", "admin", "admin-panel", "htmx", "pydantic", "sqlalchemy", "sqlmodel", "django-admin", "dashboard"]

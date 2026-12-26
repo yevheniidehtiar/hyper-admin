@@ -181,7 +181,7 @@ admin.add_view(PostAdmin)
 Install HyperAdmin:
 
 ```bash
-pip install hyper-admin==1.0.0
+pip install hyper-admin==1.0.1
 ```
 
 Both admins can be mounted on the same app at different paths while you migrate.
