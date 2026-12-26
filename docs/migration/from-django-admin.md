@@ -350,6 +350,9 @@ result for each row. Raise `fastapi.HTTPException` to mark one row as failed.
   signature is `(self, request, item_id)`.
 - `form=SomePydanticModel` (with `bulk=True`) asks the user for parameters first and passes the
   validated model as `params`.
+- `@action(label="Print", bulk=True, collective=True)` calls the method once with every selected
+  key, as `(self, request, item_ids, *, params=None)`. It may return a response, such as one PDF
+  or ZIP file for the whole selection, which the browser downloads.
 
 ### Step 4: mount the admin
 

@@ -12,6 +12,9 @@ they bumped the minor version.
 
 ### Added
 
+- `@action(bulk=True, collective=True)`: the handler is called once with all selected ids, in
+  list order, and may return a file that the browser downloads. Rows outside `get_queryset` or
+  refused by the object checker are left out.
 - Computed list columns: mark a `ModelAdmin` method with `@column` (from
   `hyperadmin.core.columns`) and name it in `list_display`. `expression=` passes it a SQL value,
   read with one query per page, and makes the column sortable; `order_by=` sorts it by a model

@@ -5,6 +5,8 @@
     since they live inside the table, outside the form element.
 
     The selected option's ``data-url`` is the bulk endpoint; htmx posts there.
+    A ``data-collective`` option is submitted as a normal form post instead, so
+    a file response downloads.
     A per-row result is swapped into ``#bulk-result-region``; a parameter form
     is retargeted by the server into the ``#ha-popup-root`` dialog. Run with no
     action chosen, or with no row checked for an action that requires one,
@@ -34,7 +36,7 @@
       x-data="{ n: 0, count() { this.n = document.querySelectorAll('input[name=ids][form=bulk-action-form]:checked').length; } }"
       x-init="count()"
       x-on:change.document="count()"
-      hx-on::config-request="var option = this.elements['bulk-action'].selectedOptions[0]; var warning = this.querySelector('[data-testid=bulk-warning]'); var checked = document.querySelectorAll('input[name=ids][form=bulk-action-form]:checked').length; var message = ''; if (!option.value) { message = this.dataset.msgChoose; } else if (option.dataset.requiresSelection === 'true' &amp;&amp; checked === 0) { message = this.dataset.msgSelect; } warning.querySelector('span').textContent = message; warning.hidden = !message; this.classList.toggle('ha-bulkbar--warn', !!message); if (message) { event.preventDefault(); return; } event.detail.path = option.dataset.url;">
+      hx-on::config-request="var option = this.elements['bulk-action'].selectedOptions[0]; var warning = this.querySelector('[data-testid=bulk-warning]'); var checked = document.querySelectorAll('input[name=ids][form=bulk-action-form]:checked').length; var message = ''; if (!option.value) { message = this.dataset.msgChoose; } else if (option.dataset.requiresSelection === 'true' &amp;&amp; checked === 0) { message = this.dataset.msgSelect; } warning.querySelector('span').textContent = message; warning.hidden = !message; this.classList.toggle('ha-bulkbar--warn', !!message); if (message) { event.preventDefault(); return; } if (option.dataset.collective) { event.preventDefault(); this.setAttribute('action', option.dataset.url); this.submit(); return; } event.detail.path = option.dataset.url;">
     {{ csrf_input() if csrf_input is defined }}
     <span class="ha-bulkbar__count" aria-live="polite" data-testid="bulk-count"
           data-selected="{{ _('selected') }}"
@@ -49,7 +51,7 @@
             {%- for act in bulk_actions -%}
             <option value="{{ act.name }}"
                     data-url="{{- url_for(model_name|lower ~ '-bulk-action', action_name=act.name) -}}"
-                    data-requires-selection="{{ 'true' if act.requires_selection else 'false' }}">{{ act.label }}{% if act.form %}…{% endif %}</option>
+                    data-requires-selection="{{ 'true' if act.requires_selection else 'false' }}"{% if act.collective %} data-collective="true"{% endif %}>{{ act.label }}{% if act.form %}…{% endif %}</option>
             {%- endfor -%}
         </select>
         <button type="submit" class="ha-btn ha-btn--sm ha-btn--primary" data-testid="bulk-run-btn">{{ _("Run") }}</button>

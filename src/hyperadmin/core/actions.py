@@ -31,6 +31,8 @@ class ActionDef:
             The handler signature must accept a ``params`` keyword-only argument.
         form: Optional Pydantic model collected from the operator before the
             bulk handler runs. Only valid when ``bulk=True``.
+        collective: When ``True``, the bulk handler is called once with every
+            selected id instead of once per row. Only valid when ``bulk=True``.
     """
 
     name: str
@@ -39,6 +41,7 @@ class ActionDef:
     requires_selection: bool = False
     bulk: bool = False
     form: type[BaseModel] | None = None
+    collective: bool = False
 
 
 def action(
@@ -47,6 +50,7 @@ def action(
     requires_selection: bool | None = None,
     bulk: bool = False,
     form: type[BaseModel] | None = None,
+    collective: bool = False,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Decorator that marks a :class:`~hyperadmin.core.model.ModelAdmin` method as a custom action.
 
@@ -63,6 +67,13 @@ def action(
     ``requires_selection=False`` explicitly (e.g. for "operate on all matching
     rows" actions).
 
+    With ``collective=True`` the handler is called once, as
+    ``(self, request, item_ids, *, params=None)``. ``item_ids`` holds the selected
+    rows that exist under the queryset scope and pass the object check, in list
+    order. The handler may return a response, such as a file: the list toolbar
+    submits these actions as a normal form post, so the browser receives it.
+    Returning ``None`` redirects to the list.
+
     Example::
 
         from hyperadmin.core.actions import action
@@ -78,15 +89,18 @@ def action(
             derives it from ``bulk``; ``True`` or ``False`` overrides that.
         bulk: Whether this is a multi-row action invoked from the list view.
         form: Pydantic model used to collect parameters before the handler runs.
+        collective: Call the handler once with all selected ids.
 
     Raises:
-        TypeError: If ``form`` is set without ``bulk=True``, or if a
+        TypeError: If ``form`` or ``collective`` is set without ``bulk=True``, or if a
             ``bulk=True`` handler signature does not accept a ``params``
             keyword-only argument.
     """
 
     if form is not None and not bulk:
         raise TypeError("form= requires bulk=True")
+    if collective and not bulk:
+        raise TypeError("collective=True requires bulk=True")
 
     resolved_requires_selection: bool = (
         bool(bulk) if requires_selection is None else bool(requires_selection)
@@ -109,6 +123,7 @@ def action(
             requires_selection=resolved_requires_selection,
             bulk=bulk,
             form=form,
+            collective=collective,
         )
         return fn
 
