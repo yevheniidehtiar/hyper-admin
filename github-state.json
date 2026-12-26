@@ -1,6 +1,6 @@
 {
   "repo": "yevheniidehtiar/hyper-admin",
-  "last_sync": "2026-12-25T02:11:13.143Z",
+  "last_sync": "2026-12-26T16:12:55.420Z",
   "entities": {
     "dqmi_70iAUbv": {
       "local_hash": "sha256:0c241e5668b04857314c6bf866015a7d5715e683844b27f32c24f0fe99ce1743",
@@ -4442,6 +4442,36 @@
       "local_hash": "sha256:33b23976abaf7925bcb9624b109dc6485b9c80d4ab2dc10845e1a4b082549817",
       "remote_hash": "sha256:33b23976abaf7925bcb9624b109dc6485b9c80d4ab2dc10845e1a4b082549817",
       "synced_at": "2026-12-25T02:11:13.134Z"
+    },
+    "ep-doc-01": {
+      "github_issue_number": 1226,
+      "local_hash": "sha256:89c922d1b1e8a378bb154b3d12be28dd964b5202260051ed34290b882bb1da44",
+      "remote_hash": "sha256:89c922d1b1e8a378bb154b3d12be28dd964b5202260051ed34290b882bb1da44",
+      "synced_at": "2026-12-26T16:12:53.087Z"
+    },
+    "st-doc-03": {
+      "github_issue_number": 1227,
+      "local_hash": "sha256:80ebcfc0b6edfc51e5df7481c45b4609cdcb5392e912db377d76cdbf718642ce",
+      "remote_hash": "sha256:80ebcfc0b6edfc51e5df7481c45b4609cdcb5392e912db377d76cdbf718642ce",
+      "synced_at": "2026-12-26T16:12:53.595Z"
+    },
+    "st-doc-02": {
+      "github_issue_number": 1228,
+      "local_hash": "sha256:79f8f5da55c7eec1990a736b9bab1e633e6ed123b8fe3e677aaf09494b954ccf",
+      "remote_hash": "sha256:79f8f5da55c7eec1990a736b9bab1e633e6ed123b8fe3e677aaf09494b954ccf",
+      "synced_at": "2026-12-26T16:12:54.158Z"
+    },
+    "st-doc-01": {
+      "github_issue_number": 1229,
+      "local_hash": "sha256:23b0664ddcbd4b54bc38a3e0a17d3439c3ded6b018caa83adfb2ee738c9fc500",
+      "remote_hash": "sha256:23b0664ddcbd4b54bc38a3e0a17d3439c3ded6b018caa83adfb2ee738c9fc500",
+      "synced_at": "2026-12-26T16:12:54.866Z"
+    },
+    "st-doc-04": {
+      "github_issue_number": 1230,
+      "local_hash": "sha256:f046792918f1e20016cf1d35c033573174377e0cb3bb5c900dcbbbbdd6f5cb7d",
+      "remote_hash": "sha256:f046792918f1e20016cf1d35c033573174377e0cb3bb5c900dcbbbbdd6f5cb7d",
+      "synced_at": "2026-12-26T16:12:55.413Z"
     }
   }
 }
