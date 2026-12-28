@@ -10,6 +10,12 @@ they bumped the minor version.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
+Adds list export, computed list columns, read-only form fields and collective bulk actions, and
+makes sign-in, search, links and form saves faster. There are no breaking changes to the public
+API.
+
 ### Added
 
 - `@action(bulk=True, collective=True)`: the handler is called once with all selected ids, in
@@ -52,6 +58,20 @@ they bumped the minor version.
   fresh form that still loads them. A save now skips the row estimate of each related table and
   the options query of each preloaded relation field (three queries for a form with two foreign
   keys), and in our tests create and edit-and-save handle about 20 % more requests per second.
+
+### Fixed
+
+- **JSON values on the detail page.** A `dict` or `list` field printed as a Python repr
+  (single quotes, `None`, `True`). It now renders as indented JSON in a `<pre>` block,
+  HTML-escaped, with non-ASCII text kept and unserialisable values passed through `str`. The
+  list preview already showed JSON.
+- **Over-long object rules in the permissions matrix.** An object rule whose pk was longer than
+  the 255-character `object_pk` column was not rejected by the matrix. It now answers
+  `400 Invalid object rule`, as it does for an empty pk.
+
+### Dependencies
+
+- `python-multipart` 0.0.31 or later is now required (it was 0.0.26).
 
 ### Documentation
 

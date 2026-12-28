@@ -9,7 +9,7 @@
 ---
 
 ```bash
-pip install hyper-admin==1.0.0
+pip install hyper-admin==1.1.0
 ```
 
 HyperAdmin is stable and follows [semantic versioning](versioning.md) from 1.0.0. The
